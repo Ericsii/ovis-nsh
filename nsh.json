@@ -1,0 +1,34 @@
+{
+  "name": "Ovis NSH",
+  "id": "sh.ovis.nsh",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.8",
+  "rust": "ext/local-runtime",
+  "singleInstance": true,
+  "application": { "quitMode": "lastWindowClosed" },
+  "window": { "title": "Ovis NSH", "defaultSize": { "width": 1280, "height": 840 } },
+  "theme": { "cssVars": {
+    "light": {
+      "background": "#F2F3EA", "foreground": "#1D302B", "card": "#FAFBF4", "card-foreground": "#1D302B",
+      "primary": "#335E45", "primary-foreground": "#FFFFFF", "secondary": "#E4EADF", "secondary-foreground": "#1D302B",
+      "accent": "#DBE7D8", "accent-foreground": "#193F36", "muted": "#E7EBE1", "muted-foreground": "#50625A",
+      "border": "#C0CEC1", "input": "#879A8B", "ring": "#47715B", "destructive": "#953F32",
+      "sidebar": "#193F36", "sidebar-foreground": "#EDF3DF", "sidebar-accent": "#30574B", "sidebar-muted": "#BECEC0", "marker": "#E8C865"
+    },
+    "dark": {
+      "background": "#1B2421", "foreground": "#E5EDE2", "card": "#222E29", "card-foreground": "#E5EDE2",
+      "primary": "#A8CEB5", "primary-foreground": "#142D23", "secondary": "#304038", "secondary-foreground": "#E5EDE2",
+      "accent": "#334C3D", "accent-foreground": "#E4EFDE", "muted": "#28372F", "muted-foreground": "#B6C6BA",
+      "border": "#44584B", "input": "#6E8775", "ring": "#DCCC89", "destructive": "#F0A698",
+      "sidebar": "#112F28", "sidebar-foreground": "#EDF3DF", "sidebar-accent": "#284C40", "sidebar-muted": "#B8CABA", "marker": "#DDBD68"
+    }
+  } },
+  "capabilities": {
+    "network": { "hosts": ["*"] },
+    "application": true,
+    "windows": { "kinds": ["normal"], "max": 1 },
+    "clipboard": true
+  },
+  "watch": { "ignore": ["vendor", "node_modules"] }
+}

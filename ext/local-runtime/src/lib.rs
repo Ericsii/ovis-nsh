@@ -1,0 +1,156 @@
+use nsh_core::prelude::*;
+use std::{io::{BufRead, BufReader, Write}, path::PathBuf, process::{Child, Command, Stdio}, sync::{Arc, Mutex, LazyLock, mpsc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+
+#[native_module("ovis/local-runtime")]
+fn native(registry: &mut Registry) { registry.module::<LocalRuntime>(); }
+struct Running { child: Arc<Mutex<Child>>, profile: PathBuf, cancelled: AtomicBool, url: Mutex<Option<String>> }
+static RUNNING: LazyLock<Mutex<Option<Arc<Running>>>> = LazyLock::new(|| Mutex::new(None));
+fn runtime_target() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "aarch64") => "linux-arm64", ("linux", "x86_64") => "linux-x64",
+        ("macos", "aarch64") => "darwin-arm64", ("macos", "x86_64") => "darwin-x64",
+        ("windows", "x86_64") => "win32-x64", _ => "unsupported",
+    }
+}
+fn resources() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let beside = exe.parent().ok_or("ovis.local/resourceDirectory")?;
+    #[cfg(target_os = "macos")]
+    let packaged = beside.join("../Resources/ovis");
+    #[cfg(not(target_os = "macos"))]
+    let packaged = beside.join("runtime");
+    let root = if packaged.join("versions.json").is_file() { Some(packaged) } else {
+        #[cfg(debug_assertions)] {
+            let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.ovis-nsh/runtime").join(runtime_target());
+            if dev.join("versions.json").is_file() { Some(dev) } else { None }
+        }
+        #[cfg(not(debug_assertions))] { None }
+    };
+    if let Some(root) = root {
+        let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("versions.json")).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if manifest["target"].as_str() != Some(runtime_target()) { return Err("ovis.local/wrongTarget".into()); }
+        return Ok(root);
+    }
+    Err("ovis.local/missing".into())
+}
+fn loopback_origin(value: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(value).map_err(|e| e.to_string())?;
+    if parsed.scheme() != "http" || parsed.host_str() != Some("127.0.0.1") || parsed.port().is_none() || !parsed.username().is_empty() || parsed.password().is_some() || parsed.path() != "/" || parsed.query().is_some() || parsed.fragment().is_some() { return Err("ovis.local/unsafeOrigin".into()); }
+    Ok(parsed.origin().ascii_serialization())
+}
+fn request_stop(running: &Running) -> Result<(), String> {
+    running.cancelled.store(true, Ordering::SeqCst);
+    let mut child = running.child.lock().map_err(|e| e.to_string())?;
+    if child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if let Some(stdin) = child.stdin.as_mut() { stdin.write_all(b"stop\n").map_err(|e| e.to_string())?; }
+    }
+    Ok(())
+}
+fn start(data: PathBuf) -> Result<String, String> {
+    let profile = data.join("local");
+    std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?; }
+    let (running, receiver) = {
+        let mut state = RUNNING.lock().map_err(|e| e.to_string())?;
+        if let Some(existing) = state.as_ref() {
+            let alive = existing.child.lock().map_err(|e| e.to_string())?.try_wait().map_err(|e| e.to_string())?.is_none();
+            if alive {
+                if existing.profile != profile { return Err("ovis.local/profileBusy".into()); }
+                if let Some(url) = existing.url.lock().map_err(|e| e.to_string())?.as_ref() { return Ok(url.clone()); }
+                return Err("ovis.local/busy".into());
+            }
+        }
+        let root = resources()?;
+        let mut command = Command::new(root.join(if cfg!(windows) { "ovis-nsh-host.exe" } else { "ovis-nsh-host" }));
+        command.arg(&profile).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("HERDR_") || name.starts_with("HC_") || name.starts_with("OVIS_") { command.env_remove(key); }
+        }
+        #[cfg(unix)] {
+            use std::os::unix::process::CommandExt;
+            // setsid is async-signal-safe; the supervisor/bridge leave the UI's process session.
+            unsafe { command.pre_exec(|| { if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) } }); }
+        }
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000 | 0x00000200 | 0x01000000); }
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        let stdout = child.stdout.take().ok_or("ovis.local/output")?;
+        let (tx, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
+                    match event["kind"].as_str() {
+                        Some("ready") => { let _ = tx.send(Ok(event["url"].as_str().unwrap_or_default().to_owned())); }
+                        Some("error") => { let _ = tx.send(Err(event["text"].as_str().unwrap_or("ovis.local/failed").to_owned())); }
+                        _ => {}
+                    }
+                }
+            }
+        });
+        let running = Arc::new(Running { child: Arc::new(Mutex::new(child)), profile, cancelled: AtomicBool::new(false), url: Mutex::new(None) });
+        *state = Some(running.clone());
+        (running, receiver)
+    };
+    let deadline = Instant::now() + Duration::from_secs(190);
+    let result = loop {
+        if running.cancelled.load(Ordering::SeqCst) { break Err("ovis.local/cancelled".into()); }
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(result) => break result.and_then(|value| loopback_origin(&value)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break Err("ovis.local/exited".into()),
+            Err(_) if Instant::now() >= deadline => break Err("ovis.local/timeout".into()),
+            Err(_) => {}
+        }
+    };
+    match result {
+        Ok(url) if !running.cancelled.load(Ordering::SeqCst) => { *running.url.lock().map_err(|e| e.to_string())? = Some(url.clone()); Ok(url) }
+        result => { request_stop(&running)?; Err(result.err().unwrap_or("ovis.local/cancelled".into())) }
+    }
+}
+fn stop() -> Result<(), String> {
+    let current = RUNNING.lock().map_err(|e| e.to_string())?.clone();
+    let Some(running) = current else { return Ok(()) };
+    request_stop(&running)?;
+    let deadline = Instant::now() + Duration::from_secs(160);
+    loop {
+        if running.child.lock().map_err(|e| e.to_string())?.try_wait().map_err(|e| e.to_string())?.is_some() { break; }
+        if Instant::now() >= deadline { return Err("ovis.local/stopTimeout".into()); }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let mut state = RUNNING.lock().map_err(|e| e.to_string())?;
+    if state.as_ref().is_some_and(|value| Arc::ptr_eq(value, &running)) { *state = None; }
+    Ok(())
+}
+
+/// Starts and stops this app's private local Ovis bridge without a WebView.
+#[module]
+pub struct LocalRuntime;
+#[module]
+impl LocalRuntime {
+    /// Starts the bundled runtime and returns its loopback origin after readiness.
+    pub async fn start() -> Result<String, String> {
+        let data = data_dir().ok_or("ovis.local/dataDirectory")?;
+        blocking(move || start(data)).await.map_err(|e| e.to_string())?
+    }
+    /// Gracefully stops only the bridge; detached herdr-core terminals remain running.
+    pub async fn stop() -> Result<(), String> { blocking(stop).await.map_err(|e| e.to_string())? }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ready_requires_exact_loopback_origin() {
+        assert_eq!(loopback_origin("http://127.0.0.1:7317").unwrap(), "http://127.0.0.1:7317");
+        for value in ["http://127.0.0.1:7317@evil.example", "http://127.0.0.1:7317/path", "https://127.0.0.1:7317", "http://localhost:7317", "http://127.0.0.1:7317?code=secret"] { assert!(loopback_origin(value).is_err()); }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn stop_reaches_a_pending_child_without_readiness() {
+        let child = Command::new("/bin/sh").args(["-c", "read line; test \"$line\" = stop"]).stdin(Stdio::piped()).spawn().unwrap();
+        let pending = Running { child: Arc::new(Mutex::new(child)), profile: PathBuf::new(), cancelled: AtomicBool::new(false), url: Mutex::new(None) };
+        request_stop(&pending).unwrap();
+        assert!(pending.cancelled.load(Ordering::SeqCst));
+        assert!(pending.child.lock().unwrap().wait().unwrap().success());
+    }
+}

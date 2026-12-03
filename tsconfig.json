@@ -1,0 +1,5 @@
+{
+  "extends": "./.nsh/tsconfig.json",
+  "include": ["App.tsx", "App.test.tsx", "lib/**/*.ts"],
+  "compilerOptions": { "lib": ["ESNext", "DOM", "DOM.Iterable"], "allowImportingTsExtensions": true, "isolatedModules": false }
+}

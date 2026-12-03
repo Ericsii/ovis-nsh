@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/devswha/ovis",
+  "revision": "7d0244ef050e5d989e9e3fcd43f54b83e2d7263a",
+  "source": "shared/",
+  "sync": "bun run sync:ovis [checkout]",
+  "modifications": []
+}

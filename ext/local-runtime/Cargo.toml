@@ -1,0 +1,15 @@
+[package]
+name = "ovis-local-runtime"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+nsh-core = "=0.8.0"
+serde_json = "1"
+url = "2"
+
+[lib]
+path = "src/lib.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
