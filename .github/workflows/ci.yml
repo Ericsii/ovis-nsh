@@ -25,7 +25,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses the SHA-256 object format. actions/checkout only
+      # detects and initializes such repositories from v6.0.3 on; older
+      # versions `git init` a SHA-1 repo, treat the 64-char commit id as a ref
+      # name and fail with "couldn't find remote ref <sha>".
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
@@ -103,7 +107,7 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
