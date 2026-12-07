@@ -6,29 +6,87 @@
   "nsh": ">=0.8",
   "rust": "ext/local-runtime",
   "singleInstance": true,
-  "application": { "quitMode": "lastWindowClosed" },
-  "window": { "title": "Ovis NSH", "defaultSize": { "width": 1280, "height": 840 } },
-  "theme": { "cssVars": {
-    "light": {
-      "background": "#F2F3EA", "foreground": "#1D302B", "card": "#FAFBF4", "card-foreground": "#1D302B",
-      "primary": "#335E45", "primary-foreground": "#FFFFFF", "secondary": "#E4EADF", "secondary-foreground": "#1D302B",
-      "accent": "#DBE7D8", "accent-foreground": "#193F36", "muted": "#E7EBE1", "muted-foreground": "#50625A",
-      "border": "#C0CEC1", "input": "#879A8B", "ring": "#47715B", "destructive": "#953F32",
-      "sidebar": "#193F36", "sidebar-foreground": "#EDF3DF", "sidebar-accent": "#30574B", "sidebar-muted": "#BECEC0", "marker": "#E8C865"
-    },
-    "dark": {
-      "background": "#1B2421", "foreground": "#E5EDE2", "card": "#222E29", "card-foreground": "#E5EDE2",
-      "primary": "#A8CEB5", "primary-foreground": "#142D23", "secondary": "#304038", "secondary-foreground": "#E5EDE2",
-      "accent": "#334C3D", "accent-foreground": "#E4EFDE", "muted": "#28372F", "muted-foreground": "#B6C6BA",
-      "border": "#44584B", "input": "#6E8775", "ring": "#DCCC89", "destructive": "#F0A698",
-      "sidebar": "#112F28", "sidebar-foreground": "#EDF3DF", "sidebar-accent": "#284C40", "sidebar-muted": "#B8CABA", "marker": "#DDBD68"
+  "application": {
+    "quitMode": "lastWindowClosed"
+  },
+  "window": {
+    "title": "Ovis NSH",
+    "defaultSize": {
+      "width": 1280,
+      "height": 840
     }
-  } },
+  },
+  "theme": {
+    "cssVars": {
+      "light": {
+        "background": "#F8FAFC",
+        "foreground": "#1E293B",
+        "card": "#FFFFFF",
+        "card-foreground": "#1E293B",
+        "primary": "#7C3AED",
+        "primary-foreground": "#FFFFFF",
+        "secondary": "#F1F5F9",
+        "secondary-foreground": "#1E293B",
+        "accent": "#EDE9FE",
+        "accent-foreground": "#6D28D9",
+        "muted": "#F1F5F9",
+        "muted-foreground": "#475569",
+        "border": "#E2E8F0",
+        "input": "#64748B",
+        "ring": "#8B5CF6",
+        "destructive": "#953F32",
+        "sidebar": "#F1F5F9",
+        "sidebar-foreground": "#1E293B",
+        "sidebar-accent": "#E2E8F0",
+        "sidebar-muted": "#475569",
+        "marker": "#7C3AED",
+        "terminal": "#EDF1F7"
+      },
+      "dark": {
+        "background": "#0F172A",
+        "foreground": "#E2E8F0",
+        "card": "#172033",
+        "card-foreground": "#E2E8F0",
+        "primary": "#A78BFA",
+        "primary-foreground": "#1E1B4B",
+        "secondary": "#1E293B",
+        "secondary-foreground": "#E2E8F0",
+        "accent": "#312E81",
+        "accent-foreground": "#DDD6FE",
+        "muted": "#1B2537",
+        "muted-foreground": "#A5B4C8",
+        "border": "#2C3A4F",
+        "input": "#7C8AA0",
+        "ring": "#A78BFA",
+        "destructive": "#F0A698",
+        "sidebar": "#131C2E",
+        "sidebar-foreground": "#E2E8F0",
+        "sidebar-accent": "#26334A",
+        "sidebar-muted": "#A5B4C8",
+        "marker": "#A78BFA",
+        "terminal": "#0B1220"
+      }
+    }
+  },
   "capabilities": {
-    "network": { "hosts": ["*"] },
+    "network": {
+      "hosts": [
+        "*"
+      ]
+    },
     "application": true,
-    "windows": { "kinds": ["normal"], "max": 1 },
+    "windows": {
+      "kinds": [
+        "normal"
+      ],
+      "max": 1
+    },
     "clipboard": true
   },
-  "watch": { "ignore": ["vendor", "node_modules"] }
+  "watch": {
+    "ignore": [
+      "vendor",
+      "node_modules"
+    ]
+  }
 }

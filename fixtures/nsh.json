@@ -1,0 +1,18 @@
+{
+  "name": "Ovis Web Preview",
+  "id": "sh.ovis.nsh.preview",
+  "entry": "WebPreview.tsx",
+  "nsh": ">=0.8.1",
+  "theme": {
+    "cssVars": {
+      "light": {
+        "marker": "#7C3AED",
+        "sidebar-muted": "#475569"
+      },
+      "dark": {
+        "marker": "#A78BFA",
+        "sidebar-muted": "#94A3B8"
+      }
+    }
+  }
+}

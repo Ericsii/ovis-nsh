@@ -36,6 +36,20 @@ For remote pairing, use the 10-character Relay rendezvous code from **Show a cod
 
 The first Relay pairing stores an exportable P-256 private JWK in NSH's app-private storage. This allows device-key restoration after restart; it is less protected than Ovis's browser IndexedDB non-extractable `CryptoKey` storage. The local storage is private to this app, but the private key is exportable to the native application runtime.
 
+## Continuous integration and web preview
+
+GitHub Actions installs Bun 1.4.4 and [NSH v0.8.1](https://github.com/longbridge/nsh/releases/tag/v0.8.1), then runs `bun install --frozen-lockfile`, `nsh check App.tsx` and `nsh build App.tsx` on Linux, Windows and macOS. `nsh test` is headless by default but executes app and Rust test code, so CI skips it. Desktop visual checks are local on Windows.
+
+For local browser screenshots, start the standalone fixture and open the address printed by NSH:
+
+```sh
+nsh dev fixtures/WebPreview.tsx --target web --host 127.0.0.1
+```
+
+The fixture renders all six appearance choices against the same sample shell output. Its own `nsh.json` leaves out the native Ovis runtime. The full app has no web build because its Rust sidecar relies on native process APIs.
+
+The non-blocking web CI job builds the fixture as a static site with `nsh package fixtures/WebPreview.tsx --target web --out .nsh/web-preview`. NSH 0.8.1 does not accept `--target` on `nsh build`.
+
 ## Implemented native areas
 
 - Relay offer lookup and Ovis Noise/Mux pairing/sign-in source integration; P-256 key persistence and signature verification are covered by a native-runtime fixture.
@@ -43,7 +57,7 @@ The first Relay pairing stores an exportable P-256 private JWK in NSH's app-priv
 - Relay `/api/session` and `/ws` adapters, terminal-safe `submit` / queue / hold, pending-message Send now / Discard, and prompt answers through `/api/pane/prompt/answer`.
 - Workspace/tab/pane create, rename and confirmed close requests; split creation is sent to the server, but the client does not yet render recursive side-by-side layouts.
 - Chat transcript display and a text-file browser/editor. File saves use the server's revision check; unsaved file drafts persist per PC/machine/file path, and stale revisions do not overwrite the PC's version.
-- Terminal text size and a persistent System / English / 简体中文 interface language.
+- Six appearance presets (three light, three dark) applied at runtime through NSH's `setTheme`/`setColorScheme`, persisted per device; terminal text size and a persistent System / English / 简体中文 interface language.
 
 ## Known parity gaps
 
@@ -54,6 +68,27 @@ The first Relay pairing stores an exportable P-256 private JWK in NSH's app-priv
 - Files are limited to directory listing and revision-checked text editing. There is no binary/media/PDF viewing, download/upload, Git diff, repository operations, or file mutation workflow.
 - No local server settings/accounts integration, direct/Tailscale/SSH PC management, machine setup/install, browser integration, notifications, tray or app updates.
 - Isolated native-runtime Relay verification passed for Noise/PAIR admission, restored-device AUTH, a streamed Mux HTTP response, and a Mux WebSocket ping/pong. It used a disposable loopback Ovis Relay/server with no live herdr session and a socket-factory seam mapping the fixture's advertised `wss://127.0.0.1` to plain loopback `ws://`. Production TLS, public/account Relay enrollment, and real remote PCs are not verified by that test.
+
+## Appearance and language
+
+Choose **Settings → Appearance** for one of six presets taken from the UI style catalog:
+
+| Preset | Appearance | Character |
+| --- | --- | --- |
+| Swiss | light | Paper white, black rules, typographic restraint |
+| Organic | light | Warm paper and muted sage |
+| AI-Native | light | Slate surfaces with a violet signal (default) |
+| OLED | dark | True black with phosphor green and gold |
+| Cyberpunk | dark | Black field with cyan and yellow neon |
+| Dashboard | dark | Deep navy panels with a blue signal |
+
+The choice applies immediately, pins the app to the preset's light or dark appearance, and is stored as `ovis:appearance` in this app's private storage. With no saved choice the first run follows the system appearance: AI-Native in light, Dashboard in dark. `nsh.json` `theme.cssVars` carries the AI-Native light and dark maps as the bundled default, so the first frame matches the default preset before the saved choice loads.
+
+Palettes live in `lib/theme.ts`, one complete 21-role map per appearance. To add a preset, add an entry with a stable `id`, its `mode`, label and detail catalog keys, and both maps; the Settings tiles and the runtime switch follow the registry. Keep text and fill pairs at WCAG AA contrast; `Theme.test.tsx` checks every role and the foreground/background and primary fill pairs.
+
+Each preset also names a dedicated `terminal` surface (a preset-tinted near-white for light presets, near-black for dark ones), never the page background: the terminal draws its colors from a fixed VS Code ANSI palette, so a pure-white or pure-black surface would erase ANSI white or black. The terminal view is painted with `token("terminal")`, so it follows every preset switch and keeps command colors vivid. `Theme.test.tsx` checks the terminal text at 4.5:1 on that surface for all six presets; `fixtures/TerminalFixture.tsx` and the `.impeccable/review/terminal-*.png` captures show a live ANSI sample.
+
+Motion is native and short: a 160 ms color transition on shell surfaces and controls, a 160 ms `createMotion` entrance for pane tools, and a `LayoutAnimation` frame change when the composer appears or leaves with the Files/Agent-prompt tools. All of it is skipped when the system asks for less motion; nothing loops and nothing delays content.
 
 ## Language and live Chat
 
