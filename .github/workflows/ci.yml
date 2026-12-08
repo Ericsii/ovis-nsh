@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest]
     steps:
       # This repository uses the SHA-256 object format. actions/checkout only
       # detects and initializes such repositories from v6.0.3 on; older
@@ -37,6 +37,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
+          # Use the x64 build tool for the pinned Windows sidecars; Rust/NSH are native.
+          bun-download-url: ${{ matrix.os == 'windows-11-arm' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip' || '' }}
 
       - name: Install Linux build prerequisites
         if: runner.os == 'Linux'
@@ -120,6 +122,21 @@ jobs:
 
       - name: Package desktop app with runtime
         run: bun run package
+
+      - name: Verify packaged Windows executable architecture
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem -LiteralPath '.nsh/out/Ovis NSH' -File -Filter '*.exe')
+          if ($exe.Count -ne 1) { throw 'Expected one desktop executable at the package root' }
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe[0].FullName))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadUInt32()
+            if ($reader.ReadUInt32() -ne 0x4550) { throw 'Invalid PE signature' }
+            $expected = if ('${{ runner.arch }}' -eq 'ARM64') { 0xaa64 } else { 0x8664 }
+            if ($reader.ReadUInt16() -ne $expected) { throw 'Desktop executable does not match runner architecture' }
+          } finally { $reader.Dispose() }
 
       - name: Upload desktop test package
         uses: actions/upload-artifact@v4

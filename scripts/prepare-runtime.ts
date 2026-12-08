@@ -1,6 +1,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runtimeTarget } from "./runtime-target.ts";
 
 const project = resolve(import.meta.dir, "..");
 const args = process.argv.slice(2);
@@ -10,7 +11,7 @@ const pins = await import(pathToFileURL(join(upstream, "app/electron/scripts/run
 const { stageServerArtifact } = await import(pathToFileURL(join(upstream, "scripts/server-artifact.ts")).href);
 const { installedHelpers, releaseHelpers } = await import(pathToFileURL(join(upstream, "app/electron/scripts/native.ts")).href);
 const sourceVersion = JSON.parse(readFileSync(join(upstream, "package.json"), "utf8")).version;
-const target = args.find((arg) => arg.startsWith("--target="))?.slice(9) ?? pins.hostTarget();
+const target = args.find((arg) => arg.startsWith("--target="))?.slice(9) ?? runtimeTarget();
 if (!pins.TARGETS.includes(target)) throw new Error(`Unsupported runtime target ${target}`);
 const windows = target === "win32-x64";
 const exe = windows ? ".exe" : "";
@@ -41,7 +42,7 @@ mkdirSync(join(runtime, "bin"), { recursive: true });
 mkdirSync(join(runtime, "licenses"), { recursive: true });
 let installedRuntime: string | undefined;
 if (args.includes("--installed-runtime")) {
-  if (target !== pins.hostTarget()) throw new Error("Installed runtimes can be reused only for the build host.");
+  if (target !== runtimeTarget()) throw new Error("Installed runtimes can be reused only for the build host.");
   const installed = process.platform === "linux" ? "/opt/Ovis/resources/ovis" : args.find((arg) => arg.startsWith("--installed-path="))?.slice(17);
   if (!installed) throw new Error("Name --installed-path=… for an installed desktop runtime on this platform.");
   const versions = JSON.parse(readFileSync(join(installed, "versions.json"), "utf8"));

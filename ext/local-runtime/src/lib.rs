@@ -9,7 +9,8 @@ fn runtime_target() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "aarch64") => "linux-arm64", ("linux", "x86_64") => "linux-x64",
         ("macos", "aarch64") => "darwin-arm64", ("macos", "x86_64") => "darwin-x64",
-        ("windows", "x86_64") => "win32-x64", _ => "unsupported",
+        // Windows ARM64 uses the same pinned x64 sidecar processes as Windows x64.
+        ("windows", "x86_64" | "aarch64") => "win32-x64", _ => "unsupported",
     }
 }
 fn resources() -> Result<PathBuf, String> {

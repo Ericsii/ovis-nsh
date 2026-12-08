@@ -1,8 +1,9 @@
 import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { runtimeTarget } from "./runtime-target.ts";
 const root = resolve(import.meta.dir, "..");
 const platform = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
-const target = `${process.platform}-${process.arch}`;
+const target = runtimeTarget();
 const runtime = join(root, ".ovis-nsh/runtime", target);
 const metadata = JSON.parse(readFileSync(join(root, "nsh.json"), "utf8"));
 async function command(argv: string[]) {
