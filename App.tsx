@@ -1,12 +1,13 @@
 import "./lib/runtime.ts";
-import { cleanup, computed, effect, keymap, LayoutAnimation, mount, reduceMotion, signal, Storage, Text, token, View } from "nsh";
+import { cleanup, computed, effect, keymap, LayoutAnimation, mount, openUrl, reduceMotion, signal, Storage, Text, token, View } from "nsh";
 import { Dialog, Input, Terminal, type TerminalRef } from "nsh/base";
-import { Application, Window } from "nsh/desktop";
+import { Application, Tray, Window, type WindowRef } from "nsh/desktop";
+import appIcon from "./fixtures/assets/icon.png";
 import type { Machine, PendingMessage, SessionSnapshot } from "./vendor/ovis/shared/protocol.ts";
 import type { RelayDevice } from "./vendor/ovis/shared/relay-device.ts";
 import { devices, directConnection, fetchSnapshot, machinePath, messageOf, paneInSnapshot, PaneSession, relayConnection, type Connection } from "./lib/client.ts";
 import { PaneTools } from "./lib/PaneTools.tsx";
-import { LocalManager, readHostInfo, type HostInfo } from "./lib/local.ts";
+import { isOnBattery, LocalManager, readHostInfo, setKeepAwake, type HostInfo } from "./lib/local.ts";
 import { restoreLanguage, show, t, type Copy } from "./lib/i18n.ts";
 import { Action, FieldLabel, Notice, Reveal, shift, ui } from "./lib/Atlas.tsx";
 import { restoreAppearance } from "./lib/theme.ts";
@@ -82,6 +83,7 @@ function App() {
   const source = signal<"private" | "direct" | "relay">("private");
   const connectionIssue = signal<{ kind: "relay" | "direct"; message: Copy } | null>(null);
   let terminal: TerminalRef | undefined;
+  let mainWindow: WindowRef | undefined;
   let session: PaneSession | undefined;
   let measuredGrid: { cols: number; rows: number } | undefined;
   let rememberedPane: string | null = null;
@@ -299,14 +301,71 @@ function App() {
     finally { if (generation === ticket) working.set(false); }
   };
   void openLocal();
-  cleanup(() => { void local.stop(); });
+  cleanup(() => { void setKeepAwake(false); Tray.set(null); void local.stop(); });
+  const showMainWindow = (): void => { mainWindow?.show(); mainWindow?.focus(); };
+  const hideToTray = (): void => { if (mainWindow) mainWindow.hide(); };
   const quit = async (): Promise<void> => {
+    void setKeepAwake(false);
+    Tray.set(null);
     disconnect();
     try { await local.stop(); Application.quit(); }
     catch (cause) { report(cause); Application.cancelQuitRequest(); }
   };
   cleanup(Application.on("quitRequest", quit));
+  cleanup(Application.on("reopen", showMainWindow));
+  cleanup(Application.on("secondInstance", showMainWindow));
+  Application.setQuitMode("explicit");
   Application.setQuitRequestOptions({ system: true });
+  const onBattery = signal(false);
+  const workingAgents = computed(() => snapshot()?.panes.filter(p => p.agent_status === "working").length ?? 0);
+  const keepingAwake = computed(() => {
+    const prefs = appSettings();
+    return Boolean(connection()) && prefs.keepAwakeWhileWorking && workingAgents() > 0 && (!onBattery() || prefs.keepAwakeOnBattery);
+  });
+  effect(() => {
+    if (workingAgents() <= 0) return;
+    let active = true;
+    const poll = () => { void isOnBattery().then(v => { if (active) onBattery.set(v); }); };
+    poll();
+    const timer = setInterval(poll, 30_000);
+    cleanup(() => { active = false; clearInterval(timer); });
+  });
+  effect(() => { void setKeepAwake(keepingAwake()); });
+  const browserUrl = computed(() => {
+    const active = connection();
+    if (active && (active.id.startsWith("http://") || active.id.startsWith("https://"))) return active.id;
+    return host()?.activeOrigin ?? null;
+  });
+  effect(() => {
+    const prefs = appSettings();
+    const count = workingAgents();
+    const holding = keepingAwake();
+    const awakeText = holding ? (count === 1 ? t("tray.keepingAwakeOne") : t("tray.keepingAwakeMany", { count })) : null;
+    const url = browserUrl();
+    const busy = working();
+    Tray.set({
+      icon: appIcon,
+      tooltip: awakeText ? `Ovis NSH: ${awakeText}` : "Ovis NSH",
+      onClick: showMainWindow,
+      menu: [
+        ...(awakeText ? [{ label: awakeText, disabled: true }, { type: "separator" as const }] : []),
+        { label: t("tray.open"), onSelect: showMainWindow },
+        { label: t("tray.openBrowser"), disabled: !url, onSelect: () => { if (url) void openUrl(url); } },
+        { type: "separator" },
+        {
+          label: t("tray.keepAwake"),
+          submenu: [
+            { label: t("tray.whileWorking"), checked: prefs.keepAwakeWhileWorking, onSelect: () => { void updateAppSettings({ keepAwakeWhileWorking: !prefs.keepAwakeWhileWorking }).catch(report); } },
+            { label: t("tray.alsoOnBattery"), checked: prefs.keepAwakeOnBattery, disabled: !prefs.keepAwakeWhileWorking, onSelect: () => { void updateAppSettings({ keepAwakeOnBattery: !prefs.keepAwakeOnBattery }).catch(report); } },
+          ],
+        },
+        { type: "separator" },
+        { label: t("tray.restartServer"), disabled: busy, onSelect: () => { showMainWindow(); void openLocal(true); } },
+        { type: "separator" },
+        { label: t("tray.quit"), onSelect: () => { void quit(); } },
+      ],
+    });
+  });
   void savePaired().catch(report);
   void Storage.getItem("ovis:last-address").then((saved) => { if (saved) address.set(saved); }).catch(report);
   const forget = (id: string) => { void devices.remove(id).then(savePaired).catch(report); };
@@ -436,7 +495,7 @@ function App() {
     <If when={tool() === "prompt"}><PaneTools connection={connection()} machine={machine()} pane={chosen()} readOnly={watching()} active="prompt" visible={editingSurface()} revision={contentRevision()} report={report} clearError={() => error.set("")} close={() => chooseTool("chat")}/></If>
   </View>;
   return (
-    <Window id="main" title={workspaceName() ? workspaceName()+" · Ovis" : "Ovis"} defaultSize={{width:1280,height:840}} minSize={{width:800,height:560}} restoreBounds closeOnPress={false} onClosePress={() => void quit()}>
+    <Window id="main" ref={ref => { mainWindow = ref; }} title={workspaceName() ? workspaceName()+" · Ovis" : "Ovis"} defaultSize={{width:1280,height:840}} minSize={{width:800,height:560}} restoreBounds closeOnPress={false} onClosePress={hideToTray}>
       <View class="flex-1 flex-row bg-background" onLayout={({bounds}) => compact.set(bounds.size.width < 1000)}>
         <If when={!appSettings().sidebarCollapsed}><View style={{width:compact() ? 240 : appSettings().sidebarWidth}}>
           <Sidebar connected={Boolean(connection())} working={working()} canManage={canManage()} source={source()} pcDisplayName={host()?.hostname ?? machineName()} homeDir={host()?.home ?? null}

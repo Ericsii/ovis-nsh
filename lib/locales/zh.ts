@@ -360,4 +360,13 @@ export const zh = {
   "error.localStop": "无法停止本机 Ovis：%{reason}",
   "error.localStart": "无法启动本机 Ovis：%{reason}",
   "error.invalidRelay": "中继地址无效。请使用不带路径的 wss: 地址。",
+  "tray.keepingAwakeOne": "正在保持电脑唤醒: 1 个智能体工作中",
+  "tray.keepingAwakeMany": "正在保持电脑唤醒: %{count} 个智能体工作中",
+  "tray.open": "打开 Ovis",
+  "tray.openBrowser": "在浏览器中打开",
+  "tray.keepAwake": "保持电脑唤醒",
+  "tray.whileWorking": "当智能体工作时",
+  "tray.alsoOnBattery": "使用电池时也保持唤醒",
+  "tray.restartServer": "重启 Ovis 服务器",
+  "tray.quit": "退出 Ovis",
 } satisfies Catalog;

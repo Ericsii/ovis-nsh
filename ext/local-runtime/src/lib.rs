@@ -136,13 +136,116 @@ impl LocalRuntime {
         blocking(move || start(data)).await.map_err(|e| e.to_string())?
     }
     /// Gracefully stops only the bridge; detached herdr-core terminals remain running.
-    pub async fn stop() -> Result<(), String> { blocking(stop).await.map_err(|e| e.to_string())? }
+    pub async fn stop() -> Result<(), String> {
+        set_keep_awake_impl(false);
+        blocking(stop).await.map_err(|e| e.to_string())?
+    }
     /// Returns cross-platform host metadata and local runtime state as JSON.
     pub async fn host_info() -> Result<String, String> {
         let data = data_dir();
         blocking(move || Ok(host_info_json(data.as_deref()))).await.map_err(|e| e.to_string())?
     }
+    /// Prevents or allows idle system sleep while agents are working.
+    pub async fn set_keep_awake(enabled: bool) -> Result<(), String> {
+        blocking(move || { set_keep_awake_impl(enabled); Ok(()) }).await.map_err(|e| e.to_string())?
+    }
+    /// Returns whether the computer is currently running on battery power.
+    pub async fn on_battery() -> Result<bool, String> {
+        blocking(move || Ok(is_on_battery())).await.map_err(|e| e.to_string())?
+    }
 }
+
+#[cfg(windows)]
+mod power {
+    use std::sync::{LazyLock, mpsc};
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetThreadExecutionState(es_flags: u32) -> u32;
+        fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+    const ES_CONTINUOUS: u32 = 0x8000_0000;
+    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+    // SetThreadExecutionState is per-thread, so keep one dedicated thread alive for the app lifetime.
+    static KEEP_AWAKE_TX: LazyLock<mpsc::Sender<bool>> = LazyLock::new(|| {
+        let (tx, rx) = mpsc::channel::<bool>();
+        std::thread::spawn(move || {
+            for enabled in rx {
+                let flags = if enabled { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+                // SAFETY: SetThreadExecutionState only updates this dedicated thread's execution flags.
+                unsafe { SetThreadExecutionState(flags); }
+            }
+        });
+        tx
+    });
+    pub fn set_keep_awake(enabled: bool) { let _ = KEEP_AWAKE_TX.send(enabled); }
+    pub fn on_battery() -> bool {
+        let mut status = SystemPowerStatus {
+            ac_line_status: 255, battery_flag: 0, battery_life_percent: 255,
+            system_status_flag: 0, battery_life_time: u32::MAX, battery_full_life_time: u32::MAX,
+        };
+        // SAFETY: `status` is a valid mutable pointer matching Win32 SYSTEM_POWER_STATUS.
+        let ok = unsafe { GetSystemPowerStatus(&mut status) };
+        ok != 0 && status.ac_line_status == 0
+    }
+}
+
+#[cfg(not(windows))]
+mod power {
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{LazyLock, Mutex};
+    static INHIBITOR: LazyLock<Mutex<Option<Child>>> = LazyLock::new(|| Mutex::new(None));
+    pub fn set_keep_awake(enabled: bool) {
+        let Ok(mut guard) = INHIBITOR.lock() else { return };
+        if !enabled {
+            if let Some(mut child) = guard.take() { let _ = child.kill(); let _ = child.wait(); }
+            return;
+        }
+        if let Some(child) = guard.as_mut() {
+            if child.try_wait().ok().flatten().is_none() { return; }
+            *guard = None;
+        }
+        #[cfg(target_os = "macos")]
+        let spawned = Command::new("/usr/bin/caffeinate")
+            .args(["-i", "-w", &std::process::id().to_string()])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+        #[cfg(not(target_os = "macos"))]
+        let spawned = Command::new("systemd-inhibit")
+            .args(["--what=idle", "--who=Ovis NSH", "--why=Agent working", "--mode=block", "sleep", "infinity"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+        *guard = spawned;
+    }
+    pub fn on_battery() -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(output) = Command::new("/usr/bin/pmset").args(["-g", "batt"]).output() {
+                return String::from_utf8_lossy(&output.stdout).contains("Battery Power");
+            }
+            false
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else { return false };
+            for entry in entries.flatten() {
+                if let Ok(status) = std::fs::read_to_string(entry.path().join("status")) {
+                    if status.trim().eq_ignore_ascii_case("Discharging") { return true; }
+                }
+            }
+            false
+        }
+    }
+}
+
+fn set_keep_awake_impl(enabled: bool) { power::set_keep_awake(enabled); }
+fn is_on_battery() -> bool { power::on_battery() }
 
 fn read_hostname() -> String {
     for key in ["HOSTNAME", "COMPUTERNAME"] {

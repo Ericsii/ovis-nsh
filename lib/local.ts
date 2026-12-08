@@ -93,6 +93,19 @@ export function formatHomePath(path: string | null | undefined, home: string | n
   return clean;
 }
 
+export async function setKeepAwake(enabled: boolean): Promise<void> {
+  try {
+    if (typeof LocalRuntime.setKeepAwake === "function") await LocalRuntime.setKeepAwake(enabled);
+  } catch { /* ignore on unsupported platforms */ }
+}
+
+export async function isOnBattery(): Promise<boolean> {
+  try {
+    if (typeof LocalRuntime.onBattery === "function") return await LocalRuntime.onBattery();
+  } catch { /* ignore */ }
+  return false;
+}
+
 export class LocalManager {
   private opening?: Promise<Connection>;
 

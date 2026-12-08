@@ -358,4 +358,13 @@ export const en = {
   "error.localStop": "Could not stop local Ovis: %{reason}",
   "error.localStart": "Could not start local Ovis: %{reason}",
   "error.invalidRelay": "Invalid wss: relay origin. Use a secure Relay origin without a path.",
+  "tray.keepingAwakeOne": "Keeping this computer awake: 1 agent working",
+  "tray.keepingAwakeMany": "Keeping this computer awake: %{count} agents working",
+  "tray.open": "Open Ovis",
+  "tray.openBrowser": "Open in Browser",
+  "tray.keepAwake": "Keep Computer Awake",
+  "tray.whileWorking": "While an Agent Is Working",
+  "tray.alsoOnBattery": "Also on Battery",
+  "tray.restartServer": "Restart Ovis Server",
+  "tray.quit": "Quit Ovis",
 } as const;

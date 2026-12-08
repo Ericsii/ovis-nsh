@@ -48,6 +48,8 @@ export interface AppSettings {
   readonly alertInput: boolean;
   readonly alertDone: DoneAlerts;
   readonly alertSound: boolean;
+  readonly keepAwakeWhileWorking: boolean;
+  readonly keepAwakeOnBattery: boolean;
   readonly claudeLaunchMode: ClaudeLaunchMode;
   readonly claudeLaunchModel: string;
   readonly claudeLaunchEffort: string;
@@ -93,6 +95,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   alertInput: true,
   alertDone: "long",
   alertSound: false,
+  keepAwakeWhileWorking: true,
+  keepAwakeOnBattery: false,
   claudeLaunchMode: "default",
   claudeLaunchModel: "",
   claudeLaunchEffort: "",
@@ -177,6 +181,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     alertInput: typeof rec.alertInput === "boolean" ? rec.alertInput : DEFAULT_APP_SETTINGS.alertInput,
     alertDone: rec.alertDone === "off" || rec.alertDone === "all" ? rec.alertDone : "long",
     alertSound: rec.alertSound === true,
+    keepAwakeWhileWorking: typeof rec.keepAwakeWhileWorking === "boolean" ? rec.keepAwakeWhileWorking : DEFAULT_APP_SETTINGS.keepAwakeWhileWorking,
+    keepAwakeOnBattery: rec.keepAwakeOnBattery === true,
     claudeLaunchMode: rec.claudeLaunchMode === "plan" || rec.claudeLaunchMode === "acceptEdits" || rec.claudeLaunchMode === "bypassPermissions"
       ? rec.claudeLaunchMode : "default",
     claudeLaunchModel: typeof rec.claudeLaunchModel === "string" ? rec.claudeLaunchModel.trim() : "",
