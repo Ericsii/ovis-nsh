@@ -23,17 +23,20 @@ for (const name of Object.keys(env)) {
   if (/^(HERDR_|HC_SOCKET$|HC_SESSION$|OVIS_|checkout_)/.test(name)) delete env[name];
 }
 env.HC_SESSION = "ovis-nsh";
-env.XDG_CONFIG_HOME = join(data, "config");
-env.XDG_STATE_HOME = join(data, "state");
-// Unix sockets need a short path even when the app-data path is long. This per-user, per-profile
-// folder holds sockets only; persistent core config/state stay in this app's private data.
-env.XDG_RUNTIME_DIR = process.platform === "win32" ? join(data, "run") : join("/tmp", `ovis-nsh-${process.getuid!()}-${createHash("sha256").update(data).digest("hex").slice(0, 12)}`);
-if (process.platform === "win32") { env.APPDATA = join(data, "config"); env.LOCALAPPDATA = join(data, "state"); }
-for (const folder of [env.XDG_CONFIG_HOME, env.XDG_STATE_HOME, env.XDG_RUNTIME_DIR]) {
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const info = lstatSync(folder);
-  if (!info.isDirectory() || (process.platform !== "win32" && info.uid !== process.getuid!())) throw new Error("The private core directory is not owned by this user.");
-  if (process.platform !== "win32") chmodSync(folder, 0o700);
+// On Windows, keep the user's real APPDATA/LOCALAPPDATA so terminals and agents (agy, omp, etc.)
+// find their real config and conversation stores; HC_SESSION already isolates this app's core session.
+if (process.platform !== "win32") {
+  env.XDG_CONFIG_HOME = join(data, "config");
+  env.XDG_STATE_HOME = join(data, "state");
+  // Unix sockets need a short path even when the app-data path is long. This per-user, per-profile
+  // folder holds sockets only; persistent core config/state stay in this app's private data.
+  env.XDG_RUNTIME_DIR = join("/tmp", `ovis-nsh-${process.getuid!()}-${createHash("sha256").update(data).digest("hex").slice(0, 12)}`);
+  for (const folder of [env.XDG_CONFIG_HOME, env.XDG_STATE_HOME, env.XDG_RUNTIME_DIR]) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const info = lstatSync(folder);
+    if (!info.isDirectory() || info.uid !== process.getuid!()) throw new Error("The private core directory is not owned by this user.");
+    chmodSync(folder, 0o700);
+  }
 }
 const record = join(data, "desktop.json");
 let spawning: ChildProcess | undefined;

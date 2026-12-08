@@ -193,6 +193,7 @@ export class PaneSession {
     reset(): void;
     state(message: Copy, ready: boolean): void;
     changed(kind: "session" | "chat" | "prompt"): void;
+    paneStatus?(message: Extract<ServerMessage, { type: "pane-status" }>): void;
     role(watching: boolean): void;
     pending(messages: PendingMessage[]): void;
   }) { this.readOnly = connection.role === "watch"; }
@@ -219,7 +220,10 @@ export class PaneSession {
       if ((message.type === "conversation-changed" || message.type === "prompt-changed") && message.pane_id === this.interest?.pane && this.signature !== message.signature && this.interest.type === (message.type === "conversation-changed" ? "conversation-watch" : "prompt-watch")) {
         this.signature = message.signature; this.callbacks.changed(message.type === "conversation-changed" ? "chat" : "prompt");
       }
-      if (message.type === "pane-status" && message.pane_id === this.attached && this.visibleTool && !this.interest) this.callbacks.changed(this.visibleTool);
+      if (message.type === "pane-status") {
+        this.callbacks.paneStatus?.(message);
+        if (message.pane_id === this.attached && this.visibleTool && !this.interest) this.callbacks.changed(this.visibleTool);
+      }
       if (message.type === "pending-messages" && message.pane_id === this.attached) this.callbacks.pending(message.messages);
       if (message.type === "submit-result" || message.type === "pending-result") {
         const waiting = this.requests.get(message.id);

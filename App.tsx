@@ -30,6 +30,8 @@ import type { PaneModelState } from "./vendor/ovis/shared/pane-model.ts";
 import type { WorkspaceCreated } from "./vendor/ovis/shared/workspace-lifecycle.ts";
 
 const paneLabel = (pane: SessionSnapshot["panes"][number]): string => pane.label || pane.terminal_title_stripped || pane.title || pane.agent || pane.pane_id;
+const hasPaneAgent = (pane: SessionSnapshot["panes"][number] | undefined): boolean => Boolean(pane?.agent || pane?.display_agent || pane?.agent_kind || pane?.agent_session?.agent);
+const paneAgentKey = (pane: SessionSnapshot["panes"][number] | undefined): string => [pane?.agent ?? "", pane?.display_agent ?? "", pane?.agent_kind ?? "", pane?.agent_session?.agent ?? "", pane?.agent_session?.value ?? ""].join("\0");
 
 function App() {
   const connection = signal<Connection | null>(null);
@@ -129,7 +131,7 @@ function App() {
       rename.set(null); closing.set(null); filesOpen.set(false);
       const target = snapshot()?.panes.find(p => p.pane_id === pane);
       const view = appSettings().defaultView;
-      tool.set(view === "chat" || (view === "auto" && Boolean(target?.agent || target?.agent_kind)) ? "chat" : null);
+      tool.set(view === "chat" || (view === "auto" && hasPaneAgent(target)) ? "chat" : null);
     }
     const active = connection();
     if (active) {
@@ -140,10 +142,15 @@ function App() {
     selected.set(pane); session?.select(pane);
   };
   const takeSnapshot = (value: SessionSnapshot): void => {
+    const previous = chosen();
     snapshot.set(value);
     const pane = paneInSnapshot(value, selected() ?? rememberedPane);
     rememberedPane = null;
     if (pane !== selected()) choose(pane);
+    else if (pane !== null) {
+      const next = value.panes.find((item) => item.pane_id === pane);
+      if (paneAgentKey(previous) !== paneAgentKey(next)) contentRevision.update(v => v + 1);
+    }
     if (pane === null) {
       inputReady.set(false);
       status.set(() => t("state.noWorkspace"));
@@ -170,6 +177,11 @@ function App() {
     })();
     return refreshing;
   };
+  effect(() => {
+    if (!connection()) return;
+    const timer = setInterval(() => { void refresh(); }, 3000);
+    cleanup(() => clearInterval(timer));
+  });
   const visibleTool = computed(() => { const view = tool(); return editingSurface() && (view === "chat" || view === "prompt") ? view : null; });
   effect(() => { const view = visibleTool(); session?.showTool(view); });
   const useMachine = (id: string, targetPane?: string): void => {
@@ -183,6 +195,19 @@ function App() {
       snapshot: value => { ++pushVersion; takeSnapshot(value); }, output: (data) => terminal?.write(data), reset: () => terminal?.reset(),
       state: (value, ready) => { status.set(value); inputReady.set(ready); },
       changed: kind => { if (kind === "session") void refresh(); else if (kind === visibleTool()) contentRevision.update(value => value + 1); },
+      paneStatus: message => {
+        const current = snapshot();
+        if (!current) return;
+        const target = current.panes.find(p => p.pane_id === message.pane_id);
+        if (!target || !hasPaneAgent(target)) { void refresh(); return; }
+        if (target.agent_status !== message.agent_status) {
+          snapshot.set({
+            ...current,
+            panes: current.panes.map(p => p.pane_id === message.pane_id ? { ...p, agent_status: message.agent_status } : p),
+            agents: current.agents.map(a => a.pane_id === message.pane_id ? { ...a, agent_status: message.agent_status } : a),
+          });
+        }
+      },
       role: watching.set, pending: pending.set,
     });
     session.showTool(visibleTool()); session.connect(id);
@@ -377,7 +402,7 @@ function App() {
     if (active) void active.request<{agents:AgentKind[]}>(machinePath(target,"agents")).then(v => {if (current) agents.set(v.agents ?? []);}).catch(() => {});
     return () => { current = false; };
   });
-  const agentId = computed(() => (chosen()?.agent || chosen()?.agent_kind) ? selected() : null);
+  const agentId = computed(() => hasPaneAgent(chosen()) ? selected() : null);
   effect(() => {
     const active = connection(), target = machine(), id = agentId(); let current = true;
     commands.set([]); model.set(null);
@@ -432,7 +457,7 @@ function App() {
         </View></If>
         <View class="flex-1 min-w-0">
           <TopBar sidebarCollapsed={appSettings().sidebarCollapsed} connected={Boolean(connection())} canManage={canManage()} compact={compact()} statusText={status()} snapshot={snapshot()} tabs={tabs()} activeTabId={chosen()?.tab_id ?? null}
-            chosenPane={chosen()} lens={tool() === "chat" ? "chat" : "terminal"} filesOpen={filesOpen()} hasPrompt={Boolean(chosen()?.agent || chosen()?.agent_kind)}
+            chosenPane={chosen()} lens={tool() === "chat" ? "chat" : "terminal"} filesOpen={filesOpen()} hasPrompt={hasPaneAgent(chosen())}
             onExpandSidebar={toggleSidebar} onSelectTab={selectTab} onNewTab={() => { if (chosen()) beginCreate(chosen()!.workspace_id); }}
             onCloseTab={tab => { selectTab(tab.tab_id); requestClose("tab"); }} onRenameTab={tab => { selectTab(tab.tab_id); requestRename("tab"); }} onSplitRight={() => split("right")} onSplitDown={() => split("down")}
             onChangeLens={lens => { back(); chooseTool(lens === "chat" ? "chat" : null); }} onToggleFiles={toggleFiles} onTogglePrompt={() => chooseTool(tool() === "prompt" ? "chat" : "prompt")}

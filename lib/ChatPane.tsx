@@ -139,7 +139,7 @@ export function ChatPane(props: ChatPaneProps) {
   const following = signal(true);
   const fallback = signal(false);
   const reason = signal<ConversationResponse["unavailable"]>(undefined);
-  const agent = () => agentDisplayName(props.pane?.display_agent || props.pane?.agent || "");
+  const agent = () => agentDisplayName(props.pane?.display_agent || props.pane?.agent || props.pane?.agent_kind || props.pane?.agent_session?.agent || "");
   let feed: TranscriptFeed | undefined;
   let scroll: ScrollRef | undefined;
   let height = 0, viewport = 0, offset = 0;
@@ -156,6 +156,9 @@ export function ChatPane(props: ChatPaneProps) {
     props.machine,
     props.pane?.pane_id,
     props.pane?.terminal_id,
+    props.pane?.agent,
+    props.pane?.display_agent,
+    props.pane?.agent_kind,
     props.pane?.agent_session?.agent,
     props.pane?.agent_session?.value,
   ].join("\0"));

@@ -9,23 +9,23 @@ type PtyAsset = "linux-x64" | "linux-arm64" | "darwin-universal";
 interface Pinned { url: string; sha256: string }
 interface ReleaseAsset { file: string; sha256: string; size: number }
 
-const OVIS_VERSION = "0.5.13";
+const OVIS_VERSION = "0.5.15";
 const OVIS_RELEASE_BASE = `https://github.com/devswha/ovis/releases/download/v${OVIS_VERSION}`;
 // Upstream Ed25519 public key for devswha/ovis release manifests (ovis-server.json.sig, ovis-acp-keeper-server.json.sig).
 const OVIS_RELEASE_PUBLIC_KEY = "C8+dOD0gpFHoy008ZqHO89vXutaLqlt5uWyIh250OiY=";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
-const HC_VERSION = "0.1.17";
+const HC_VERSION = "0.1.23";
 const BUN_VERSION = "1.4.4";
 const TARGETS: readonly Target[] = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64"];
 
 const hcFile = (name: string, ext = "tar.gz") => `https://releases.herdr.dev/core/${HC_VERSION}/herdr-core-${name}.${ext}`;
 const HC: Record<Target, Pinned> = {
-  "linux-x64": { url: hcFile("linux-x86_64"), sha256: "82ec44043f6894bfdb716b979b87cda43fd7fa46b0104e7b7bd93e64d1a9b877" },
-  "linux-arm64": { url: hcFile("linux-aarch64"), sha256: "3a37a454ec63494cf4306db26481fe9db96673d888723701d24f8a992ae8ab8c" },
-  "darwin-x64": { url: hcFile("macos-x86_64"), sha256: "e2dc3211edb1f1c77d0e73dd76c1426636d71050f34a5303916a56d363d7062b" },
-  "darwin-arm64": { url: hcFile("macos-aarch64"), sha256: "cedbd4d4d9ba1385588198dd4d3c67d2654478f33add5b6445d4d0eb9da5fcf3" },
-  "win32-x64": { url: hcFile("windows-x86_64", "zip"), sha256: "a212b69db0efb808882683f15e5da45ab9606da7bcc54b97b29ed4fa540f5491" },
+  "linux-x64": { url: hcFile("linux-x86_64"), sha256: "c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d" },
+  "linux-arm64": { url: hcFile("linux-aarch64"), sha256: "7ea2d4a3ed1d5b8b93331f72666aabf6e219dc73c1791a84ab4ff4a6ef93483d" },
+  "darwin-x64": { url: hcFile("macos-x86_64"), sha256: "e0fb56a1ed6209bfff082ad78344e2b5847fbe3122db55df355d5bbb4c2a8e33" },
+  "darwin-arm64": { url: hcFile("macos-aarch64"), sha256: "42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09" },
+  "win32-x64": { url: hcFile("windows-x86_64", "zip"), sha256: "453e31fdb4827b087ae0e8e596e73882fe66be0d6c9e9d27afe4a90f8b31d723" },
 };
 const BUN_LICENSE: Pinned = {
   url: `https://raw.githubusercontent.com/oven-sh/bun/bun-v${BUN_VERSION}/LICENSE.md`,
