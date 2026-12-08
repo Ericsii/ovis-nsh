@@ -134,6 +134,129 @@ impl LocalRuntime {
     }
     /// Gracefully stops only the bridge; detached herdr-core terminals remain running.
     pub async fn stop() -> Result<(), String> { blocking(stop).await.map_err(|e| e.to_string())? }
+    /// Returns cross-platform host metadata and local runtime state as JSON.
+    pub async fn host_info() -> Result<String, String> {
+        let data = data_dir();
+        blocking(move || Ok(host_info_json(data.as_deref()))).await.map_err(|e| e.to_string())?
+    }
+}
+
+fn read_hostname() -> String {
+    for key in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() { return trimmed.to_owned(); }
+        }
+    }
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: `gethostname` writes a NUL-terminated string up to `buf.len()` bytes.
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+        if rc == 0 {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if let Ok(name) = std::str::from_utf8(&buf[..end]) {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() { return trimmed.to_owned(); }
+            }
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string("/etc/hostname") {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() { return trimmed.to_owned(); }
+    }
+    "This PC".to_owned()
+}
+
+fn read_home_dir() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            if !profile.trim().is_empty() { return Some(profile); }
+        }
+        if let (Ok(drive), Ok(path)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+            let joined = format!("{drive}{path}");
+            if !joined.trim().is_empty() { return Some(joined); }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() { return Some(home); }
+    }
+    None
+}
+
+fn discover_desktop_origins(home: Option<&str>, private_data: Option<&std::path::Path>) -> Vec<serde_json::Value> {
+    let mut found = Vec::new();
+    let mut candidates: Vec<(&str, PathBuf)> = Vec::new();
+    if let Some(data) = private_data {
+        candidates.push(("private", data.join("local").join("desktop.json")));
+    }
+    if let Some(home) = home {
+        let home_path = PathBuf::from(home);
+        #[cfg(target_os = "linux")]
+        {
+            let config = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home_path.join(".config"));
+            candidates.push(("ovis-desktop", config.join("Ovis").join("desktop.json")));
+            candidates.push(("ovis-desktop", config.join("ovis").join("desktop.json")));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let support = home_path.join("Library").join("Application Support");
+            candidates.push(("ovis-desktop", support.join("Ovis").join("desktop.json")));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+                candidates.push(("ovis-desktop", appdata.join("Ovis").join("desktop.json")));
+            } else {
+                candidates.push(("ovis-desktop", home_path.join("AppData").join("Roaming").join("Ovis").join("desktop.json")));
+            }
+        }
+    }
+    for (kind, record_path) in candidates {
+        let Ok(bytes) = std::fs::read(&record_path) else { continue };
+        let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else { continue };
+        if let Some(port) = parsed["port"].as_u64() {
+            if (1..=65535).contains(&port) {
+                let origin = format!("http://127.0.0.1:{port}");
+                if loopback_origin(&origin).is_ok() {
+                    let ready = parsed["server"]["ready"].as_bool().unwrap_or(false);
+                    found.push(serde_json::json!({
+                        "kind": kind,
+                        "origin": origin,
+                        "port": port,
+                        "ready": ready,
+                    }));
+                }
+            }
+        }
+    }
+    found
+}
+
+fn host_info_json(private_data: Option<&std::path::Path>) -> String {
+    let hostname = read_hostname();
+    let home = read_home_dir();
+    let active_origin = RUNNING
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().cloned())
+        .and_then(|running| running.url.lock().ok().and_then(|url| url.clone()));
+    let bundled = resources().is_ok();
+    let discovered = discover_desktop_origins(home.as_deref(), private_data);
+    serde_json::json!({
+        "hostname": hostname,
+        "home": home,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "target": runtime_target(),
+        "bundled": bundled,
+        "activeOrigin": active_origin,
+        "discovered": discovered,
+    })
+    .to_string()
 }
 
 #[cfg(test)]
@@ -152,5 +275,14 @@ mod tests {
         request_stop(&pending).unwrap();
         assert!(pending.cancelled.load(Ordering::SeqCst));
         assert!(pending.child.lock().unwrap().wait().unwrap().success());
+    }
+    #[test]
+    fn host_info_reports_valid_json_and_non_empty_hostname() {
+        let raw = host_info_json(None);
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(!parsed["hostname"].as_str().unwrap().is_empty());
+        assert_eq!(parsed["os"].as_str().unwrap(), std::env::consts::OS);
+        assert_eq!(parsed["arch"].as_str().unwrap(), std::env::consts::ARCH);
+        assert!(parsed["discovered"].is_array());
     }
 }

@@ -6,7 +6,7 @@ const network = {
   "GET http://fixture.test/api/workspace/directories?*": { body: { path: "/fixture", parent: "/", home: "/fixture", directories: [], files: [{ name: "test.txt", size: 8 }], truncated: false } },
   "GET http://fixture.test/api/fs/text?*": { body: file },
   "PUT http://fixture.test/api/fs/text": { status: 409, body: { code: "stale_revision", message: "The file changed; edits were not written." } },
-  "GET http://fixture.test/api/pane/prompt?*": { body: { prompt: { id: "prompt-one", agent: "test", kind: "approval", title: "Test permission", question: "Allow this action?", body: null, options: [{ label: "Allow once", description: null }], multi_select: false, custom_option_index: null } } },
+  "GET http://fixture.test/api/pane/prompt?*": { body: { prompt: { id: "prompt-one", agent: "test", kind: "approval", title: "Test permission", question: "Allow this action?", body: null, options: [{ label: "Allow once", description: null }, { label: "Other", description: null }], multi_select: false, custom_option_index: 1 } } },
   "POST http://fixture.test/api/pane/prompt/answer": { body: { ok: true } },
 };
 

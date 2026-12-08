@@ -13,11 +13,11 @@ test("an empty connected PC offers workspace creation and selects its new pane",
   const app = await open("./fixtures/EmptyAppFixture.tsx", {
     platform: "linux", width: 1280, height: 840,
     network: {
-      "GET http://127.0.0.1:7317/api/machines": { body: { machines: [{ id: "local", name: "Test PC", state: "connected" }] } },
+      "GET http://127.0.0.1:7317/api/machines": { body: { machines: [{ id: "local", kind:"local", name: "Test PC", state: "connected" }] } },
       "GET http://127.0.0.1:7317/api/session": () => ({ body: { snapshot: {
         protocol: 1, version: "test", agents: [], layouts: [],
         workspaces: created ? [{ workspace_id: "w", label: "Created workspace" }] : [],
-        tabs: created ? [{ tab_id: "t", workspace_id: "w", number: 1 }] : [],
+        tabs: created ? [{ tab_id: "t", workspace_id: "w", number: 1, label: "" }] : [],
         panes: created ? [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", label: "Created terminal", revision: 1, agent_status: "idle" }] : [],
       } } }),
       "POST http://127.0.0.1:7317/api/workspace/create": () => { created = true; return { body: {} }; },
@@ -31,7 +31,7 @@ test("an empty connected PC offers workspace creation and selects its new pane",
   expect(app.shows("Chat")).toBe(false);
   await app.press("Create workspace");
   await app.type("label:Workspace name", "Created workspace");
-  await app.press("Create workspace");
+  await app.press("id:new-session-modal >> Create workspace");
   await app.waitFor("Created terminal");
   expect(app.shows("No workspaces yet")).toBe(false);
   expect(app.shows("label:Message draft")).toBe(true);

@@ -15,10 +15,8 @@ const contrast = (a: string, b: string): number => {
   return (high + 0.05) / (low + 0.05);
 };
 
-test("all six presets fill every token role in both appearances with readable pairs", () => {
-  expect(presets.map((preset) => preset.id)).toEqual(["swiss", "organic", "ai-native", "oled", "cyberpunk", "dashboard"]);
-  expect(presets.filter((preset) => preset.mode === "light")).toHaveLength(3);
-  expect(presets.filter((preset) => preset.mode === "dark")).toHaveLength(3);
+test("every selectable preset has complete, readable light and dark palettes", () => {
+  expect(new Set(presets.map(p => p.id)).size).toBe(presets.length);
   for (const preset of presets) {
     for (const palette of [preset.light, preset.dark]) {
       expect(Object.keys(palette).sort()).toEqual([...roles].sort());
@@ -39,6 +37,7 @@ test("appearance presets apply immediately, pin their mode, and persist per devi
   const app = await open("./App.tsx", { colorScheme: "light", width: 1280, height: 840 });
   await app.press("Settings");
   await app.waitFor("Light presets");
+  expect(app.accessibility("label:Codex")?.selected).toBe(true);
   expect(app.accessibility("label:Swiss")?.selected).toBe(false);
   await app.press("label:Swiss");
   expect(app.storage()["ovis:appearance"]).toBe("swiss");
@@ -55,4 +54,17 @@ test("appearance presets apply immediately, pin their mode, and persist per devi
   await reopened.waitFor("Dark presets");
   expect(reopened.accessibility("label:Dashboard")?.selected).toBe(true);
   expect(reopened.viewStyle("id:shell-sidebar")?.backgroundColor).toBe("#1e293bff");
+});
+
+test("turning off terminal ligatures survives reopening the workspace", async () => {
+  const app = await open("./App.tsx", { width: 1280, height: 840 });
+  await app.press("Settings");
+  await app.press("label:Terminal");
+  await app.press("label:Programming ligatures");
+  expect(JSON.parse(app.storage()["ovis:settings"]!).terminalLigatures).toBe(false);
+  const reopened = await open("./App.tsx", { width: 1280, height: 840, storage: app.storage() });
+  await reopened.press("Settings");
+  await reopened.press("label:Terminal");
+  await reopened.press("label:Programming ligatures");
+  expect(JSON.parse(reopened.storage()["ovis:settings"]!).terminalLigatures).toBe(true);
 });
