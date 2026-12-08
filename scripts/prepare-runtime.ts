@@ -32,7 +32,8 @@ async function cached(name: string, pin: { url: string; sha256: string }) {
 }
 async function unzip(archive: string, out: string) {
   if (process.platform === "win32") {
-    await command(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($args[0], $args[1])", archive, out]);
+    mkdirSync(out, { recursive: true });
+    await command(["tar.exe", "-xf", archive, "-C", out]);
   } else await command(["unzip", "-q", archive, "-d", out]);
 }
 rmSync(runtime, { recursive: true, force: true });

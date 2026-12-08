@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,9 +18,9 @@ env:
 
 jobs:
   desktop:
-    name: Desktop compilation (${{ matrix.os }})
+    name: Desktop package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -95,11 +96,40 @@ jobs:
       - name: Check TypeScript and Rust
         run: nsh check App.tsx
 
-      - name: Build app bundle
-        run: nsh build App.tsx
+      - name: Select upstream runtime revision
+        id: upstream
+        shell: pwsh
+        run: |
+          $source = Get-Content -Raw vendor/ovis/source.json | ConvertFrom-Json
+          "revision=$($source.revision)" >> $env:GITHUB_OUTPUT
 
-      # `nsh test` defaults to headless but executes Rust tests and app code.
-      # CI is compilation-only.
+      - name: Check out Ovis runtime sources
+        uses: actions/checkout@v6
+        with:
+          repository: devswha/ovis
+          ref: ${{ steps.upstream.outputs.revision }}
+          path: .ci/ovis
+          persist-credentials: false
+
+      - name: Install runtime build dependencies
+        working-directory: .ci/ovis
+        run: bun install --frozen-lockfile
+
+      - name: Stage local runtime
+        run: bun run prepare:runtime .ci/ovis
+
+      - name: Package desktop app with runtime
+        run: bun run package
+
+      - name: Upload desktop test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovis-nsh-${{ runner.os }}-${{ runner.arch }}
+          path: .nsh/out/Ovis NSH${{ runner.os == 'Linux' && '.tar.gz' || runner.os == 'macOS' && '.app.zip' || '.zip' }}
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   web-preview:
     name: Web preview build

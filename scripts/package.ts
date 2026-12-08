@@ -14,6 +14,7 @@ await command(["nsh", "package", "App.tsx", "--target", platform]);
 const output = join(root, ".nsh/out", platform === "macos" ? `${metadata.name}.app` : metadata.name);
 const carried = platform === "macos" ? join(output, "Contents/Resources/ovis") : join(output, "runtime");
 cpSync(runtime, carried, { recursive: true });
+cpSync(join(root, "fixtures/assets/fonts/LICENSE.txt"), join(carried, "TERMINAL-FONT-LICENSE.txt"));
 if (platform === "macos") {
   // Runtime files are added after NSH's first signing pass. Sign every added executable inside-out,
   // then seal and verify the final app; never distribute an app changed after its last signature.
@@ -24,7 +25,7 @@ if (platform === "macos") {
   await command(["codesign", "--verify", "--deep", "--strict", output]);
   await command(["ditto", "-c", "-k", "--keepParent", output, output + ".zip"]);
 } else if (platform === "windows") {
-  await command(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.IO.Compression.FileSystem; $out=$args[1]; if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out }; [IO.Compression.ZipFile]::CreateFromDirectory($args[0], $out)", output, output + ".zip"]);
+  await command(["tar.exe", "-acf", output + ".zip", "-C", join(root, ".nsh/out"), metadata.name]);
 } else {
   const desktop = join(output, `${metadata.id}.desktop`);
   const executable = readdirSync(output).find((file) => !file.includes(".") && file.replaceAll(" ", "") === metadata.name.replaceAll(" ", ""));
