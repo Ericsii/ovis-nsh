@@ -6,8 +6,8 @@ const platform = process.platform === "darwin" ? "macos" : process.platform === 
 const target = runtimeTarget();
 const runtime = join(root, ".ovis-nsh/runtime", target);
 const metadata = JSON.parse(readFileSync(join(root, "nsh.json"), "utf8"));
-async function command(argv: string[]) {
-  const child = Bun.spawn(argv, { cwd: root, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+async function command(argv: string[], env?: Record<string, string | undefined>) {
+  const child = Bun.spawn(argv, { cwd: root, env: env ? { ...process.env, ...env } : undefined, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
   if (await child.exited !== 0) throw new Error(`Failed: ${argv.join(" ")}`);
 }
 if (!existsSync(join(runtime, "versions.json"))) await command([process.execPath, "scripts/prepare-runtime.ts"]);
@@ -21,7 +21,10 @@ if (platform === "macos") {
   // then seal and verify the final app; never distribute an app changed after its last signature.
   const identity = process.env.OVIS_NSH_SIGN_IDENTITY ?? "-";
   const signing = identity === "-" ? [] : ["--options", "runtime", "--timestamp"];
-  for (const binary of ["bin/herdr-core", "bin/bun", "server/ovis-server", "ovis-nsh-host"]) await command(["codesign", "--force", "--sign", identity, ...signing, join(carried, binary)]);
+  for (const binary of ["bin/herdr-core", "server/ovis-server", "server/bin/ovis-pty-sidecar", "server/bin/ovis-acp-keeper"]) {
+    const file = join(carried, binary);
+    if (existsSync(file)) await command(["codesign", "--force", "--sign", identity, ...signing, file]);
+  }
   await command(["codesign", "--force", "--deep", "--sign", identity, ...signing, output]);
   await command(["codesign", "--verify", "--deep", "--strict", output]);
   await command(["ditto", "-c", "-k", "--keepParent", output, output + ".zip"]);
@@ -33,6 +36,6 @@ if (platform === "macos") {
   if (!executable) throw new Error("The packaged native runner was not found.");
   writeFileSync(join(output, "install-desktop"), `#!/bin/sh\nset -eu\nROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nmkdir -p "$HOME/.local/share/applications"\nsed "s|^Exec=.*|Exec=\\\"$ROOT/${executable}\\\"|" "$ROOT/${metadata.id}.desktop" > "$HOME/.local/share/applications/${metadata.id}.desktop"\n`);
   chmodSync(join(output, "install-desktop"), 0o755);
-  await command(["tar", "-czf", output + ".tar.gz", "-C", join(root, ".nsh/out"), metadata.name]);
+  await command(["tar", "-czf", output + ".tar.gz", "-C", join(root, ".nsh/out"), metadata.name], { GZIP: "-9" });
 }
 console.log(`Packaged ${target} native app with local runtime: ${output}`);

@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFile
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
-const upstream = resolve(process.argv[2] ?? join(root, "..", "ovis"));
+const upstream = resolve(process.argv[2] ?? join(root, ".ovis-nsh", "cache", "ovis"));
 if (!existsSync(join(upstream, "shared", "relay-channel.ts"))) throw new Error(`Not an Ovis checkout: ${upstream}`);
 const destination = join(root, "vendor", "ovis");
 const shared = join(destination, "shared");

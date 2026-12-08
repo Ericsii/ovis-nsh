@@ -98,27 +98,8 @@ jobs:
       - name: Check TypeScript and Rust
         run: nsh check App.tsx
 
-      - name: Select upstream runtime revision
-        id: upstream
-        shell: pwsh
-        run: |
-          $source = Get-Content -Raw vendor/ovis/source.json | ConvertFrom-Json
-          "revision=$($source.revision)" >> $env:GITHUB_OUTPUT
-
-      - name: Check out Ovis runtime sources
-        uses: actions/checkout@v6
-        with:
-          repository: devswha/ovis
-          ref: ${{ steps.upstream.outputs.revision }}
-          path: .ci/ovis
-          persist-credentials: false
-
-      - name: Install runtime build dependencies
-        working-directory: .ci/ovis
-        run: bun install --frozen-lockfile
-
       - name: Stage local runtime
-        run: bun run prepare:runtime .ci/ovis
+        run: bun run prepare:runtime
 
       - name: Package desktop app with runtime
         run: bun run package

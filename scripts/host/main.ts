@@ -1,13 +1,15 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { choosePort, coreEnv, endLeftover, installCore, layout, openLog, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved, type RunningServer } from "../.runtime-source/app/electron/src/children.ts";
-import { processStartSync } from "../.runtime-source/shared/desktop-process.ts";
+import { choosePort, coreEnv, endLeftover, installCore, layout, openLog, processCommand, serverEnv, startCore, startServer, stopServer, writeSaved, type RunningServer } from "./children.ts";
+import { processStartSync } from "../../vendor/ovis/shared/desktop-process.ts";
 import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 
+// Clear BUN_BE_BUN immediately so child processes (herdr-core and ovis-server serve) never inherit it.
+delete process.env.BUN_BE_BUN;
 // are embedded; this executable never imports the sibling Ovis source tree at runtime.
-const root = dirname(process.execPath);
+const root = import.meta.dir;
 const data = process.argv[2];
 if (!data) throw new Error("The native app did not provide its private data directory.");
 mkdirSync(data, { recursive: true, mode: 0o700 });

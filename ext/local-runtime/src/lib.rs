@@ -62,8 +62,10 @@ fn start(data: PathBuf) -> Result<String, String> {
             }
         }
         let root = resources()?;
-        let mut command = Command::new(root.join(if cfg!(windows) { "ovis-nsh-host.exe" } else { "ovis-nsh-host" }));
-        command.arg(&profile).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let server = root.join("server").join(if cfg!(windows) { "ovis-server.exe" } else { "ovis-server" });
+        let host = root.join("ovis-nsh-host.js");
+        let mut command = Command::new(&server);
+        command.env("BUN_BE_BUN", "1").arg("--no-env-file").arg(&host).arg(&profile).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
             if name.starts_with("HERDR_") || name.starts_with("HC_") || name.starts_with("OVIS_") { command.env_remove(key); }
