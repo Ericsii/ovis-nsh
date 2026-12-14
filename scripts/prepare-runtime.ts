@@ -9,7 +9,7 @@ type PtyAsset = "linux-x64" | "linux-arm64" | "darwin-universal";
 interface Pinned { url: string; sha256: string }
 interface ReleaseAsset { file: string; sha256: string; size: number }
 
-const OVIS_VERSION = "0.5.15";
+const OVIS_VERSION = "0.5.16";
 const OVIS_RELEASE_BASE = `https://github.com/devswha/ovis/releases/download/v${OVIS_VERSION}`;
 // Upstream Ed25519 public key for devswha/ovis release manifests (ovis-server.json.sig, ovis-acp-keeper-server.json.sig).
 const OVIS_RELEASE_PUBLIC_KEY = "C8+dOD0gpFHoy008ZqHO89vXutaLqlt5uWyIh250OiY=";
