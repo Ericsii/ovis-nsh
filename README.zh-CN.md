@@ -69,7 +69,7 @@ Ovis NSH（NSH 原生 UI + Rust ext/local-runtime）
 
 - [Bun](https://bun.sh) `1.4.4`
 - [Rust](https://www.rust-lang.org/tools/install)（stable 工具链）
-- [NSH](https://github.com/longbridge/nsh) `0.8.1` 及当前平台的原生构建依赖：
+- [NSH](https://github.com/longbridge/nsh) `0.9.0` 及当前平台的原生构建依赖：
   - **Linux**：`clang`、`libclang-dev`、`libgtk-4-dev`、`libwebkitgtk-6.0-dev`、`pkg-config`
   - **macOS**：Xcode Command Line Tools
   - **Windows**：Visual Studio Build Tools（C++ 桌面开发组件）
