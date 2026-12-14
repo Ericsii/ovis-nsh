@@ -186,7 +186,7 @@ export class PaneSession {
   private features = new Set<string>();
   private grid: { cols: number; rows: number } | undefined;
   private nextRequest = 1;
-  private readonly requests = new Map<number, { resolve(message: Extract<ServerMessage, { type: "submit-result" | "pending-result" }>): void; reject(error: Error): void }>();
+  private readonly requests = new Map<number, { resolve(message: Extract<ServerMessage, { type: "submit-result" | "pending-result" }>): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
   constructor(private readonly connection: Connection, private readonly callbacks: {
     snapshot(value: SessionSnapshot): void;
     output(data: string): void;
@@ -194,6 +194,7 @@ export class PaneSession {
     state(message: Copy, ready: boolean): void;
     changed(kind: "session" | "chat" | "prompt"): void;
     paneStatus?(message: Extract<ServerMessage, { type: "pane-status" }>): void;
+    features?(features: ReadonlySet<string>): void;
     role(watching: boolean): void;
     pending(messages: PendingMessage[]): void;
   }) { this.readOnly = connection.role === "watch"; }
@@ -210,7 +211,7 @@ export class PaneSession {
     };
     socket.onMessage = (message) => {
       if (this.socket !== socket) return;
-      if ((message.type === "features" || message.type === "snapshot") && message.features) { this.features = new Set(message.features); this.syncInterest(); }
+      if ((message.type === "features" || message.type === "snapshot") && message.features) { this.features = new Set(message.features); this.callbacks.features?.(this.features); this.syncInterest(); }
       if (message.type === "snapshot") {
         this.callbacks.snapshot(message.snapshot);
         if (this.attached === null) this.callbacks.state(() => t("state.noWorkspace"), false);
@@ -228,7 +229,7 @@ export class PaneSession {
       if (message.type === "submit-result" || message.type === "pending-result") {
         const waiting = this.requests.get(message.id);
         this.requests.delete(message.id);
-        waiting?.resolve(message);
+        if (waiting) { clearTimeout(waiting.timer); waiting.resolve(message); }
       }
       if (message.type === "pty-data" && message.pane_id === this.attached) {
         this.callbacks.output(message.data);
@@ -245,8 +246,8 @@ export class PaneSession {
     socket.onClose = (reason) => {
       if (this.socket !== socket) return;
       this.open = false; this.ready = false; this.callbacks.role(true);
-      for (const request of this.requests.values()) request.reject(new AppError(() => t("error.dropped")));
-      this.requests.clear(); this.callbacks.state(reason, false);
+      for (const request of this.requests.values()) { clearTimeout(request.timer); request.reject(new AppError(() => t("error.dropped"))); }
+      this.requests.clear(); this.callbacks.features?.(new Set()); this.callbacks.state(reason, false);
     };
   }
   select(pane: string | null): void {
@@ -294,20 +295,34 @@ export class PaneSession {
     this.socket?.send({ type: "input", pane_id: this.attached, text });
     return true;
   }
-  submit(text: string, delivery: "immediate" | "queue" | "hold"): Promise<Extract<ServerMessage, { type: "submit-result" | "pending-result" }>> {
+  stop(): boolean {
+    if (!this.open || !this.ready || this.readOnly || !this.attached) return false;
+    this.socket?.send({ type: "input", pane_id: this.attached, text: "\x1b", stop: true });
+    return true;
+  }
+  supportsPendingInput(): boolean { return this.features.has("pending-input"); }
+  submit(text: string, delivery: "immediate" | "queue" | "hold", timeoutMs = 20_000): Promise<Extract<ServerMessage, { type: "submit-result" | "pending-result" }>> {
     if (!this.open || !this.ready || this.readOnly || !this.attached || !this.features.has("submit")) return Promise.reject(new AppError(() => t("error.notReady")));
     if (delivery !== "immediate" && !this.features.has(delivery === "hold" ? "pending-hold" : "pending-input")) return Promise.reject(new AppError(() => t("error.unsupported")));
     const id = this.nextRequest++;
     const { promise, resolve, reject } = Promise.withResolvers<Extract<ServerMessage, { type: "submit-result" | "pending-result" }>>();
-    this.requests.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      if (!this.requests.delete(id)) return;
+      reject(new AppError(() => t("error.dropped")));
+    }, timeoutMs);
+    this.requests.set(id, { resolve, reject, timer });
     this.socket!.send({ type: "submit", id, pane_id: this.attached, text, payload: text, delivery });
     return promise;
   }
-  pendingAction(pendingId: string, action: "steer" | "discard"): Promise<Extract<ServerMessage, { type: "submit-result" | "pending-result" }>> {
+  pendingAction(pendingId: string, action: "steer" | "discard", timeoutMs = 20_000): Promise<Extract<ServerMessage, { type: "submit-result" | "pending-result" }>> {
     if (!this.open || !this.ready || this.readOnly || !this.attached) return Promise.reject(new AppError(() => t("error.unchanged")));
     const id = this.nextRequest++;
     const { promise, resolve, reject } = Promise.withResolvers<Extract<ServerMessage, { type: "submit-result" | "pending-result" }>>();
-    this.requests.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      if (!this.requests.delete(id)) return;
+      reject(new AppError(() => t("error.unchanged")));
+    }, timeoutMs);
+    this.requests.set(id, { resolve, reject, timer });
     this.socket!.send({ type: "pending-action", id, pane_id: this.attached, pending_id: pendingId, action });
     return promise;
   }
@@ -319,8 +334,9 @@ export class PaneSession {
     this.ready = false;
     this.attached = null;
     this.features.clear();
+    this.callbacks.features?.(this.features);
     this.callbacks.state(() => t("shell.offline"), false); this.callbacks.role(true); this.callbacks.pending([]);
-    for (const request of this.requests.values()) request.reject(new AppError(() => t("error.left")));
+    for (const request of this.requests.values()) { clearTimeout(request.timer); request.reject(new AppError(() => t("error.left"))); }
     this.requests.clear();
     socket?.close();
   }

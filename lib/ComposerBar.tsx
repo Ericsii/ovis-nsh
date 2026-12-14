@@ -153,6 +153,8 @@ export interface ComposerBarProps {
   readonly inputReady: boolean;
   readonly canManage: boolean;
   readonly working: boolean;
+  readonly submitting?: boolean;
+  readonly canQueue?: boolean;
   readonly pending: readonly PendingMessage[];
   readonly commands: readonly SlashCommand[];
   readonly modelState: PaneModelState | null;
@@ -180,7 +182,13 @@ export function ComposerBar(props: ComposerBarProps) {
       .slice(0, 6);
   };
 
-  const canSend = () => props.inputReady && props.canManage && !props.working && Boolean(props.draft.trim()) && props.activePrompt?.queued !== "open";
+  const canSend = () =>
+    props.inputReady
+    && props.canManage
+    && !props.working
+    && (!props.submitting || Boolean(props.canQueue))
+    && Boolean(props.draft.trim())
+    && props.activePrompt?.queued !== "open";
   const showControlsRow = () =>
     props.lens === "chat"
     || Boolean(props.draft.trim())
@@ -233,7 +241,7 @@ export function ComposerBar(props: ComposerBarProps) {
           <Each of={appSettings().quickReplies} key={(item) => item}>
             {(reply) => (
               <Button
-                disabled={props.working || !props.inputReady || !props.canManage || props.activePrompt?.queued === "open"}
+                disabled={props.working || (Boolean(props.submitting) && !props.canQueue) || !props.inputReady || !props.canManage || props.activePrompt?.queued === "open"}
                 onPress={() => props.onQuickReply?.(reply())}
                 style={shift()}
                 class="rounded-full border border-border bg-card hover:bg-secondary px-2.5 py-1 disabled:opacity-45"
@@ -353,7 +361,10 @@ export function ComposerBar(props: ComposerBarProps) {
             </View>
 
             <View class="flex-row items-center gap-1.5">
-              <If when={props.onInterrupt && props.inputReady && props.pane.agent_status === "working" && props.canManage}>
+              <If when={Boolean(props.submitting)}>
+                <Text class="text-xs text-muted-foreground">{t("message.sending")}</Text>
+              </If>
+              <If when={props.onInterrupt && props.inputReady && (props.pane.agent_status === "working" || Boolean(props.submitting)) && props.canManage}>
                 <IconButton icon="square" label={t("message.stop")} disabled={props.working} press={() => props.onInterrupt?.()} />
               </If>
               <Button testID="composer-send" accessibilityLabel={t("message.send")} disabled={!canSend()}

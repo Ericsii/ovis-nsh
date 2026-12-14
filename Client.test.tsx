@@ -122,3 +122,37 @@ test("reconnect attaches only a pane confirmed by the new snapshot", () => {
   expect(sent.filter((message) => message.type === "attach")).toEqual([{ type: "attach", pane_id: "p-fixture-a", cols: 117, rows: 25 }]);
   expect(sent.some((message) => message.type === "detach")).toBe(false);
 });
+
+test("pending-input feature allows concurrent queued submits and client timeout rejects unconfirmed delivery", async () => {
+  const { sent, session, receive } = harness();
+  expect(session.supportsPendingInput()).toBe(true);
+  receive({ type: "input-ready", pane_id: "pane-one" });
+
+  const first = session.submit("first message", "immediate");
+  const second = session.submit("follow-up", "queue");
+  const submits = sent.filter((entry): entry is Extract<ClientMessage, { type: "submit" }> => entry.type === "submit");
+  expect(submits.length).toBe(2);
+  expect(submits[0]?.delivery).toBe("immediate");
+  expect(submits[1]?.delivery).toBe("queue");
+
+  receive({ type: "submit-result", id: submits[1]!.id, pane_id: "pane-one", ok: true });
+  receive({ type: "submit-result", id: submits[0]!.id, pane_id: "pane-one", ok: true });
+  expect((await second).ok).toBe(true);
+  expect((await first).ok).toBe(true);
+
+  let timedOut = "";
+  try { await session.submit("stalled", "immediate", 20); }
+  catch (error) { timedOut = String(error); }
+  expect(timedOut).toContain("unconfirmed");
+
+  session.close();
+  expect(session.supportsPendingInput()).toBe(false);
+});
+
+test("stop sends an ESC input with stop flag when ready", () => {
+  const { sent, session, receive } = harness();
+  expect(session.stop()).toBe(false);
+  receive({ type: "input-ready", pane_id: "pane-one" });
+  expect(session.stop()).toBe(true);
+  expect(sent.filter((message) => message.type === "input")).toEqual([{ type: "input", pane_id: "pane-one", text: "\x1b", stop: true }]);
+});

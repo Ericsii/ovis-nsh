@@ -29,6 +29,7 @@ import type { AgentKind } from "./vendor/ovis/shared/agents.ts";
 import type { SlashCommand } from "./vendor/ovis/shared/protocol.ts";
 import type { PaneModelState } from "./vendor/ovis/shared/pane-model.ts";
 import type { WorkspaceCreated } from "./vendor/ovis/shared/workspace-lifecycle.ts";
+import { submitNotTyped } from "./vendor/ovis/shared/submit-outcome.ts";
 
 const paneLabel = (pane: SessionSnapshot["panes"][number]): string => pane.label || pane.terminal_title_stripped || pane.title || pane.agent || pane.pane_id;
 const hasPaneAgent = (pane: SessionSnapshot["panes"][number] | undefined): boolean => Boolean(pane?.agent || pane?.display_agent || pane?.agent_kind || pane?.agent_session?.agent);
@@ -43,6 +44,8 @@ function App() {
   const status = signal<Copy>(() => t("shell.offline"));
   const error = signal<Copy>("");
   const working = signal(false);
+  const submittingPanes = signal<Readonly<Record<string, number>>>({});
+  const canQueue = signal(false);
   const relayWorking = signal(false);
   const connecting = signal(true);
   const settings = signal(false);
@@ -100,6 +103,7 @@ function App() {
   const connectionsOpen = computed(() => connecting() || !connection());
   const workspaceName = computed(() => snapshot()?.workspaces.find(w => w.workspace_id === chosen()?.workspace_id)?.label || chosen()?.workspace_id || "");
   const canManage = computed(() => connection() !== null && !watching() && !working() && !machines().find(pc => pc.id === machine())?.view_only);
+  const submitting = computed(() => { const id = selected(); return id !== null && (submittingPanes()[id] ?? 0) > 0; });
   const editingSurface = computed(() => !connectionsOpen() && !settings() && !showNew());
   const report = (cause: unknown): void => { error.set(() => messageOf(cause)); };
 
@@ -126,7 +130,7 @@ function App() {
     }
     connection.set(null); previous?.close();
     status.set(() => t("shell.offline")); selected.set(null); pending.set([]); rename.set(null); closing.set(null);
-    machines.set([]); snapshot.set(null); inputReady.set(false);
+    machines.set([]); snapshot.set(null); inputReady.set(false); submittingPanes.set({}); canQueue.set(false);
   };
   const choose = (pane: string | null): void => {
     if (pane !== selected()) {
@@ -192,10 +196,11 @@ function App() {
     const savedKey = [...drafts.keys()].find((key) => key.startsWith(`${connection()!.id}\0${id}\0`));
     rememberedPane = targetPane ?? savedKey?.split("\0")[2] ?? null;
     selected.set(null); draft.set("");
-    status.set(() => t("state.connecting")); inputReady.set(false);
+    status.set(() => t("state.connecting")); inputReady.set(false); submittingPanes.set({}); canQueue.set(false);
     session = new PaneSession(connection()!, {
       snapshot: value => { ++pushVersion; takeSnapshot(value); }, output: (data) => terminal?.write(data), reset: () => terminal?.reset(),
       state: (value, ready) => { status.set(value); inputReady.set(ready); },
+      features: value => canQueue.set(value.has("pending-input")),
       changed: kind => { if (kind === "session") void refresh(); else if (kind === visibleTool()) contentRevision.update(value => value + 1); },
       paneStatus: message => {
         const current = snapshot();
@@ -267,19 +272,48 @@ function App() {
     catch (cause) { if (ticket === generation) report(cause); return false; }
     finally { if (ticket === generation) working.set(false); }
   };
+  const adjustSubmitting = (paneId: string, delta: 1 | -1): void => {
+    submittingPanes.update((current) => {
+      const next = (current[paneId] ?? 0) + delta;
+      if (next <= 0) {
+        if (!(paneId in current)) return current;
+        const copy = { ...current };
+        delete copy[paneId];
+        return copy;
+      }
+      return { ...current, [paneId]: next };
+    });
+  };
   const submit = async (delivery: "immediate" | "queue" | "hold"): Promise<void> => {
-    if (!session || !draft().trim()) return;
-    const sent = draft(), pane = selected(), active = connection(); working.set(true); error.set("");
+    const paneId = selected(), active = connection(), target = machine();
+    if (!session || !paneId || !active || !draft().trim()) return;
+    const sent = draft();
+    const inFlight = (submittingPanes()[paneId] ?? 0) > 0;
+    const effectiveDelivery = delivery === "immediate" && session.supportsPendingInput() && (inFlight || chosen()?.agent_status === "working")
+      ? "queue"
+      : delivery;
+    error.set("");
+    draft.set("");
+    drafts.set(`${active.id}\0${target}\0${paneId}`, "");
+    adjustSubmitting(paneId, 1);
     try {
-      const receipt = await session.submit(sent, delivery);
-      if (!receipt.ok) { error.set(receipt.message ?? receipt.code ?? (() => t("message.rejected"))); return; }
-      if (selected() === pane && connection() === active && draft() === sent) draft.set("");
+      const receipt = await session.submit(sent, effectiveDelivery);
+      if (!receipt.ok) {
+        error.set(receipt.message ?? receipt.code ?? (() => t("message.rejected")));
+        if (receipt.code && submitNotTyped(receipt.code) && selected() === paneId && connection() === active && machine() === target && draft() === "") {
+          draft.set(sent);
+          drafts.set(`${active.id}\0${target}\0${paneId}`, sent);
+        }
+      }
     } catch (cause) { report(cause); }
-    finally { working.set(false); }
+    finally { adjustSubmitting(paneId, -1); }
   };
   const changePending = async (id: string, change: "steer" | "discard"): Promise<void> => {
     try { const receipt = await session?.pendingAction(id, change); if (receipt && !receipt.ok) error.set(receipt.message ?? receipt.code ?? (() => t("message.unchanged"))); }
     catch (cause) { report(cause); }
+  };
+  const interrupt = (): void => {
+    if (!session?.stop()) error.set(() => t("error.notReady"));
   };
   const lifecycle = async (kind: "workspace" | "tab" | "pane", operation: "rename" | "close"): Promise<void> => {
     const pane = chosen(); if (!pane) return;
@@ -536,8 +570,8 @@ function App() {
                   onSplitPane={(id,direction) => void action("pane/split",{pane_id:id,direction})} onZoomPane={(id,zoomed) => void action("pane/zoom",{pane_id:id,mode:zoomed ? "off" : "on"})}
                   onClosePane={pane => { selectPane(pane.pane_id); requestClose("pane"); }} onRatioChange={(id,path,ratio) => { if (canManage()) void action("layout/ratio",{tab_id:id,path,ratio}); }} renderActivePaneContent={renderPane}
                   renderInactivePanePreview={pane => <View class="p-3 gap-1"><Action label={paneLabel(pane)} icon="terminal" tone="quiet" press={() => selectPane(pane.pane_id)}/><Text class={ui.note}>{pane.cwd}</Text></View>}/>
-                <If when={tool() !== "prompt"}><ComposerBar paneWidth={laneWidth()} pane={chosen()!} draft={draft()} lens={tool() === "chat" ? "chat" : "terminal"} inputReady={inputReady()} canManage={canManage()} working={working()} pending={pending()} commands={commands()}
-                  modelState={model()} activePrompt={null} promptBusy={false} onDraftChange={draft.set} onSubmit={delivery => void submit(delivery)} onPendingAction={(id,change) => void changePending(id,change)}
+                <If when={tool() !== "prompt"}><ComposerBar paneWidth={laneWidth()} pane={chosen()!} draft={draft()} lens={tool() === "chat" ? "chat" : "terminal"} inputReady={inputReady()} canManage={canManage()} working={working()} submitting={submitting()} canQueue={canQueue()} pending={pending()} commands={commands()}
+                  modelState={model()} activePrompt={null} promptBusy={false} onDraftChange={draft.set} onSubmit={delivery => void submit(delivery)} onInterrupt={interrupt} onPendingAction={(id,change) => void changePending(id,change)}
                   onSelectModel={change => void selectModel(change)} onQuickReply={value => { draft.set(value); void submit("immediate"); }}/></If>
               </View>
               <If when={filesOpen()}><Reveal class={docked() ? "w-[370px] border-l border-border bg-background" : "absolute inset-0 bg-background"}><FilesPanel connection={connection()} machine={machine()} pane={chosen()} readOnly={watching()} docked={docked()} report={report} clearError={() => error.set("")} onClose={() => filesOpen.set(false)}/></Reveal></If>

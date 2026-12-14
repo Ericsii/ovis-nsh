@@ -1,6 +1,7 @@
 import { Canvas, colorScheme, Image, Path2D, reduceMotion, Text, token, View, type ColorValue, type ViewStyle } from "nsh";
 import lightLogo from "../fixtures/assets/navigation/logo-light.png";
 import darkLogo from "../fixtures/assets/navigation/logo-dark.png";
+import agy from "../fixtures/assets/navigation/agy.svg";
 import claude from "../fixtures/assets/navigation/claude.svg";
 import codex from "../fixtures/assets/navigation/codex.svg";
 import copilot from "../fixtures/assets/navigation/copilot.svg";
@@ -11,7 +12,7 @@ import opencode from "../fixtures/assets/navigation/opencode.svg";
 import pi from "../fixtures/assets/navigation/pi.svg";
 
 // Source: Ovis Desktop src/assets/brand and src/components/{AgentMark,agentSvgMarks}.
-const marks = { claude, codex, copilot, cursor, gemini, omp, opencode, pi };
+const marks = { agy, antigravity: agy, claude, codex, copilot, cursor, gemini, omp, opencode, pi };
 const monochrome = { codex: true, copilot: true, cursor: true, pi: true };
 
 export function OvisWordmark() {
