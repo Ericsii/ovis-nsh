@@ -75,7 +75,24 @@ fn start(data: PathBuf) -> Result<String, String> {
             // setsid is async-signal-safe; the supervisor/bridge leave the UI's process session.
             unsafe { command.pre_exec(|| { if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) } }); }
         }
-        #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000 | 0x00000200 | 0x01000000); }
+        #[cfg(windows)]
+        let mut child = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+            command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+            match command.spawn() {
+                Ok(child) => child,
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                    // Parent job objects without JOB_OBJECT_LIMIT_BREAKAWAY_OK reject CREATE_BREAKAWAY_FROM_JOB with ERROR_ACCESS_DENIED (os error 5).
+                    command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+                    command.spawn().map_err(|e| e.to_string())?
+                }
+                Err(err) => return Err(err.to_string()),
+            }
+        };
+        #[cfg(not(windows))]
         let mut child = command.spawn().map_err(|e| e.to_string())?;
         let stdout = child.stdout.take().ok_or("ovis.local/output")?;
         let (tx, receiver) = mpsc::channel();

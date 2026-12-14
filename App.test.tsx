@@ -1,11 +1,12 @@
 import { expect, open, test } from "nsh/test";
 
-test("starts with the local manager and keeps Remote PCs optional", async () => {
+test("starts with the local manager and keeps Relay out of Connections", async () => {
   const app = await open("./App.tsx");
   expect(app.texts()).toContain("Local Ovis");
-  expect(app.texts()).toContain("Remote PCs (optional)");
+  expect(app.texts()).toContain("Direct Ovis server");
   expect(app.texts()).toContain("Restart local bridge");
-  expect(app.texts()).toContain("Pair PC");
+  expect(app.texts()).not.toContain("Remote PCs (optional)");
+  expect(app.texts()).not.toContain("Pair PC");
   expect(app.texts()).not.toContain("Connecting…");
 });
 test("an empty connected PC offers workspace creation and selects its new pane", async () => {
@@ -34,7 +35,7 @@ test("an empty connected PC offers workspace creation and selects its new pane",
   await app.press("id:new-session-modal >> Create workspace");
   await app.waitFor("Created terminal");
   expect(app.shows("No workspaces yet")).toBe(false);
-  expect(app.shows("label:Message draft")).toBe(true);
+  expect(app.shows("label:Message draft")).toBe(false);
   expect(app.enabled("Chat")).toBe(true);
 });
 

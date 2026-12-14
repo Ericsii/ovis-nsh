@@ -9,8 +9,26 @@ import { language, t } from "./i18n.ts";
 import type { DiscoveredOrigin } from "./local.ts";
 import { appSettings, updateAppSettings } from "./settings.ts";
 
-export const displayPaneLabel = (pane: HerdrPane): string => {
+const GENERIC_SHELL_TITLE = /^(?:(?:[A-Za-z]:\\|\/).*[\\/])?(?:cmd|powershell|pwsh|bash|zsh|fish|sh|wsl|nu|wt|conhost|node|bun)(?:\.exe)?$/i;
+const RAW_PATH_TITLE = /^(?:~(?=$|[\\/])|\/|[A-Za-z]:[\\/])/;
+
+/** Live agent/session title from OSC terminal title (ignoring generic shell/path titles), else learned fallback. */
+export const paneSessionTitle = (pane: HerdrPane | undefined, learned?: string): string | null => {
+  if (!pane) return null;
+  const agent = pane.display_agent || pane.agent || pane.agent_kind || pane.agent_session?.agent || null;
+  const rawTitle = pane.terminal_title_stripped?.trim() || pane.terminal_title?.trim() || pane.title?.trim() || "";
+  if (rawTitle) {
+    const cleaned = stripPaneChrome(rawTitle, agent).trim();
+    if (cleaned && !GENERIC_SHELL_TITLE.test(cleaned) && !RAW_PATH_TITLE.test(cleaned)) return cleaned;
+  }
+  const fallback = learned?.trim();
+  return fallback || null;
+};
+
+export const displayPaneLabel = (pane: HerdrPane, learned?: string): string => {
   if (pane.label?.trim()) return pane.label.trim();
+  const sessionTitle = paneSessionTitle(pane, learned);
+  if (sessionTitle) return sessionTitle;
   const raw = pane.terminal_title_stripped?.trim() || pane.terminal_title?.trim() || pane.title?.trim() || pane.foreground_cwd || pane.cwd || pane.display_agent || pane.agent || pane.pane_id;
   return shortPathTitle(stripPaneChrome(raw, pane.agent)) || raw;
 };

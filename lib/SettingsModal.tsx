@@ -1,9 +1,11 @@
-import { keymap, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX, type ScrollRef } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
+import { effect, keymap, reduceMotion, Scroll, signal, Text, View, windowSize, type JSX, type ScrollRef } from "nsh";
+import { Button, Dialog, Input, Tab, Tabs } from "nsh/base";
 import type { AgentKind } from "../vendor/ovis/shared/agents.ts";
+import type { RelayStatus } from "../vendor/ovis/shared/protocol.ts";
 import type { RelayDevice } from "../vendor/ovis/shared/relay-device.ts";
-import { Action, cardElevation, IconButton, SegmentedControl, SettingSwitch, shift, ThemeTile, ui } from "./Atlas.tsx";
-import { Icon, type IconName } from "./Icons.tsx";
+import { Action, cardElevation, IconButton, Notice, SegmentedControl, SettingSwitch, shift, ThemeTile, ui } from "./Atlas.tsx";
+import { messageOf, type Connection } from "./client.ts";
+import { Icon, StatusDot, type IconName } from "./Icons.tsx";
 import { chooseLanguage, language, languageOptions, languages, preference, show, t, type Copy, type Key } from "./i18n.ts";
 import type { HostInfo } from "./local.ts";
 import {
@@ -45,12 +47,13 @@ const SEARCH_TERMS: Partial<Record<SettingsPageId, readonly PlainKey[]>> = {
   appearance: ["settings.themeMode", "settings.language", "settings.sidebarRows", "settings.sidebarFilter", "settings.sidebarAgentTree", "settings.size", "appearance.lightGroup", "appearance.darkGroup"],
   chat: ["settings.defaultView", "settings.chatSize", "settings.chatWidth", "settings.showThinking", "settings.foldWork", "settings.enterSends", "settings.quickReplies", "settings.fileOpen", "settings.diffStyle", "settings.wrapCode"],
   terminal: ["settings.size", "settings.terminalLigatures"], agents: ["settings.installedAgents", "settings.permissionMode", "settings.defaultModel"],
-  runtime: ["local.name", "local.restart"], devices: ["shell.connectPC", "settings.security", "pair.open"], about: ["settings.hostPlatform"],
+  runtime: ["local.name", "local.restart", "settings.startupMode", "settings.serverAddress"], devices: ["settings.relay", "relay.url", "settings.security", "shell.connectPC"], about: ["settings.hostPlatform"],
 };
 
 export interface SettingsModalProps {
   readonly initialPage?: SettingsPageId;
   readonly compact: boolean;
+  readonly connection: Connection | null;
   readonly hostInfo: HostInfo;
   readonly localStatus: Copy;
   readonly agents: readonly AgentKind[];
@@ -58,6 +61,7 @@ export interface SettingsModalProps {
   readonly working: boolean;
   readonly report: (cause: unknown) => void;
   readonly onOpenLocal: (restart?: boolean) => void;
+  readonly onConnectDirect: (address: string) => void;
   readonly onOpenConnections: () => void;
   readonly onOpenPaired: (device: RelayDevice) => void;
   readonly onForgetPaired: (serverId: string) => void;
@@ -143,6 +147,99 @@ export function SettingsModal(props: SettingsModalProps) {
     void updateAppSettings({ [key]: value } as Pick<AppSettings, K>).catch(props.report);
   };
 
+  const serverAddressDraft = signal(appSettings().directAddress);
+  const relayUrlDraft = signal(appSettings().relayUrl);
+  const relayStatus = signal<RelayStatus | null>(null);
+  const relayBusy = signal(false);
+  const relayError = signal("");
+  const relayPairCode = signal<{ code: string; expires_at?: string } | null>(null);
+  const relayPairLink = signal<{ url: string; expires_at?: string } | null>(null);
+
+  const loadRelay = async (): Promise<void> => {
+    const conn = props.connection;
+    if (!conn || !conn.id.startsWith("http")) { relayStatus.set(null); return; }
+    relayBusy.set(true);
+    relayError.set("");
+    try {
+      const status = await conn.request<RelayStatus>("/api/relay");
+      relayStatus.set(status);
+    } catch (cause) {
+      relayError.set(messageOf(cause));
+    } finally {
+      relayBusy.set(false);
+    }
+  };
+
+  const runRelayAction = async (path: "/api/relay/start" | "/api/relay/stop" | "/api/relay/reset-identity"): Promise<void> => {
+    const conn = props.connection;
+    if (!conn || !conn.id.startsWith("http")) return;
+    relayBusy.set(true);
+    relayError.set("");
+    relayPairCode.set(null);
+    relayPairLink.set(null);
+    try {
+      const status = await conn.request<RelayStatus>(path, "POST");
+      relayStatus.set(status);
+    } catch (cause) {
+      relayError.set(messageOf(cause));
+    } finally {
+      relayBusy.set(false);
+    }
+  };
+
+  const requestPairCode = async (): Promise<void> => {
+    const conn = props.connection;
+    if (!conn || !conn.id.startsWith("http")) return;
+    relayBusy.set(true);
+    relayError.set("");
+    try {
+      const res = await conn.request<{ code: string; expires_at?: string }>("/api/relay/code", "POST");
+      relayPairCode.set(res);
+    } catch (cause) {
+      relayError.set(messageOf(cause));
+    } finally {
+      relayBusy.set(false);
+    }
+  };
+
+  const requestPairLink = async (): Promise<void> => {
+    const conn = props.connection;
+    if (!conn || !conn.id.startsWith("http")) return;
+    relayBusy.set(true);
+    relayError.set("");
+    try {
+      const res = await conn.request<{ url: string; expires_at?: string }>("/api/relay/offer", "POST");
+      relayPairLink.set(res);
+    } catch (cause) {
+      relayError.set(messageOf(cause));
+    } finally {
+      relayBusy.set(false);
+    }
+  };
+
+  effect(() => {
+    if (activePage() === "devices" && props.connection) {
+      void loadRelay();
+    }
+  });
+
+  const relayPhaseLabel = (phase: RelayStatus["phase"]): string => {
+    switch (phase) {
+      case "online": return t("relay.phaseOnline");
+      case "connecting": return t("relay.phaseConnecting");
+      case "error": return t("relay.phaseError");
+      default: return t("relay.phaseOff");
+    }
+  };
+  const relayPhaseDot = (phase: RelayStatus["phase"]): "connected" | "working" | "error" | "offline" => {
+    switch (phase) {
+      case "online": return "connected";
+      case "connecting": return "working";
+      case "error": return "error";
+      default: return "offline";
+    }
+  };
+
   return (
     <Dialog testID="settings-modal" accessibilityLabel={t("shell.settings")} backdropClass={ui.modalBackdrop}
       animation={reduceMotion() ? "none" : "fade"} onOpenChange={({ open }) => { if (!open) props.onClose(); }}
@@ -162,18 +259,30 @@ export function SettingsModal(props: SettingsModalProps) {
           />
         </View>
 
-        <Scroll class="flex-1 min-h-0" contentClass="p-2 gap-0.5">
-          <Each of={visiblePages()} key={(page) => page.id}>
-            {(page) => <View>
+        <Scroll class="flex-1 min-h-0" contentClass="p-2">
+          <Tabs
+            orientation="vertical"
+            accessibilityLabel={t("shell.settings")}
+            class="gap-0.5"
+            indicatorClass="inset-x-0 rounded-lg bg-card border border-border"
+            indicatorStyle={{ boxShadow: [{ x: 0, y: 1, blur: 3, spread: 0, color: "rgba(0, 0, 0, 0.06)" }] }}
+          >
+            <Each of={visiblePages()} key={(page) => page.id}>
+              {(page) => <View>
                 <If when={!query() && (page().id === "agents" || page().id === "runtime")}><Text class="px-2.5 pt-4 pb-1 text-xs font-semibold text-muted-foreground">{page().id === "runtime" ? t("shell.connections") : t("workspace.agent")}</Text></If>
-                <Button selected={!narrow() && activePage() === page().id} accessibilityLabel={t(page().label)} onPress={() => selectPage(page().id)} style={shift()}
-                  class={`flex-row items-center gap-3 rounded-lg border px-2.5 py-2 focus-visible:border-ring ${!narrow() && activePage() === page().id ? "bg-card border-border" : "border-transparent hover:bg-sidebar-accent"}`}>
-                  <Icon name={page().icon} size={16} tone="sidebarMuted" />
-                  <Text class="flex-1 text-sm font-medium text-sidebar-foreground">{t(page().label)}</Text>
+                <Tab
+                  selected={!narrow() && activePage() === page().id}
+                  accessibilityLabel={t(page().label)}
+                  onPress={() => selectPage(page().id)}
+                  class={`flex-row items-center gap-3 rounded-lg px-2.5 py-2 z-10 focus-visible:border-ring ${!narrow() && activePage() === page().id ? "" : "hover:bg-sidebar-accent/70"}`}
+                >
+                  <Icon name={page().icon} size={16} tone={!narrow() && activePage() === page().id ? "foreground" : "sidebarMuted"} />
+                  <Text class={`flex-1 text-sm ${!narrow() && activePage() === page().id ? "font-semibold text-foreground" : "font-medium text-sidebar-foreground"}`}>{t(page().label)}</Text>
                   <If when={narrow()}><Icon name="chevronRight" size={14} tone="muted" /></If>
-                </Button>
+                </Tab>
               </View>}
-          </Each>
+            </Each>
+          </Tabs>
           <If when={!visiblePages().length}><Text class="px-2.5 py-4 text-sm text-muted-foreground">{language() === "zh" ? "未找到匹配的设置。" : "No matching settings."}</Text></If>
         </Scroll>
       </View></If>
@@ -573,48 +682,166 @@ export function SettingsModal(props: SettingsModalProps) {
 
         {/* RUNTIME PAGE */}
         <If when={activePage() === "runtime"}>
-          <View class={`${ui.group} max-w-3xl`} style={cardElevation(false)}>
-            <Text class={ui.title}>{t("local.name")}</Text>
-            <Text class={ui.note}>{show(props.localStatus)}</Text>
-            <Text class={ui.body}>{t("local.help")}</Text>
-            <View class="rounded-lg border border-border bg-secondary/50 p-3 gap-1">
-              <Text class="text-xs font-mono text-foreground">
-                {props.hostInfo.hostname} · {props.hostInfo.os}/{props.hostInfo.arch} ({props.hostInfo.target})
-              </Text>
-              <If when={Boolean(props.hostInfo.activeOrigin)}>
-                <Text class="text-xs font-mono text-muted-foreground">{props.hostInfo.activeOrigin}</Text>
+          <View class="gap-4 max-w-3xl">
+            <View class={ui.group} style={cardElevation(false)}>
+              <Text class={ui.title}>{t("settings.startupMode")}</Text>
+              <SettingRow
+                title={t("settings.startupMode")}
+                description={t("settings.startupModeHelp")}
+                modified={appSettings().connectionMode !== DEFAULT_APP_SETTINGS.connectionMode}
+                onReset={() => void resetSetting("connectionMode").catch(props.report)}
+                control={
+                  <SegmentedControl
+                    label={t("settings.startupMode")}
+                    value={appSettings().connectionMode}
+                    options={[
+                      { id: "private", label: t("settings.startupPrivate"), icon: "monitor" },
+                      { id: "direct", label: t("settings.startupDirect"), icon: "server" },
+                    ]}
+                    change={(v) => set("connectionMode", v)}
+                  />
+                }
+              />
+              <If when={appSettings().connectionMode === "direct"}>
+                <View class="gap-2 pt-1">
+                  <Text class={ui.label}>{t("settings.serverAddress")}</Text>
+                  <Input
+                    class={ui.field}
+                    value={serverAddressDraft()}
+                    autoCapitalize="none" autoCorrect={false}
+                    accessibilityLabel={t("settings.serverAddress")}
+                    onChange={({ value }) => serverAddressDraft.set(value)}
+                    onSubmit={() => {
+                      const next = serverAddressDraft().trim();
+                      if (!next) return;
+                      set("directAddress", next);
+                      props.onConnectDirect(next);
+                    }}
+                  />
+                  <View class={ui.row}>
+                    <Action
+                      tone="primary"
+                      label={t("pair.connect")}
+                      disabled={props.working || !serverAddressDraft().trim()}
+                      press={() => {
+                        const next = serverAddressDraft().trim();
+                        if (!next) return;
+                        set("directAddress", next);
+                        props.onConnectDirect(next);
+                      }}
+                    />
+                  </View>
+                </View>
               </If>
             </View>
-            <View class={ui.row}>
-              <Action label={t("local.open")} disabled={props.working} press={() => props.onOpenLocal(false)} />
-              <Action tone="quiet" label={t("local.restart")} disabled={props.working} press={() => props.onOpenLocal(true)} />
+
+            <View class={ui.group} style={cardElevation(false)}>
+              <Text class={ui.title}>{t("local.name")}</Text>
+              <Text class={ui.note}>{show(props.localStatus)}</Text>
+              <Text class={ui.body}>{t("local.help")}</Text>
+              <View class="rounded-lg border border-border bg-secondary/50 p-3 gap-1">
+                <Text class="text-xs font-mono text-foreground">
+                  {props.hostInfo.hostname} · {props.hostInfo.os}/{props.hostInfo.arch} ({props.hostInfo.target})
+                </Text>
+                <If when={Boolean(props.hostInfo.activeOrigin)}>
+                  <Text class="text-xs font-mono text-muted-foreground">{props.hostInfo.activeOrigin}</Text>
+                </If>
+              </View>
+              <View class={ui.row}>
+                <Action label={t("local.open")} disabled={props.working} press={() => props.onOpenLocal(false)} />
+                <Action tone="quiet" label={t("local.restart")} disabled={props.working} press={() => props.onOpenLocal(true)} />
+              </View>
             </View>
           </View>
         </If>
 
-        {/* DEVICES & SECURITY PAGE */}
+        {/* DEVICES & RELAY PAGE */}
         <If when={activePage() === "devices"}>
           <View class="gap-4 max-w-3xl">
             <View class={ui.group} style={cardElevation(false)}>
               <View class="flex-row items-center justify-between gap-2">
-                <Text class={ui.title}>{t("settings.devices")}</Text>
-                <Action icon="plus" tone="primary" label={t("shell.connectPC")} press={props.onOpenConnections} />
+                <View class="flex-row items-center gap-2">
+                  <Icon name="laptop" size={16} tone="muted" />
+                  <Text class={ui.title}>{t("settings.relay")}</Text>
+                </View>
+                <If when={Boolean(props.connection && props.connection.id.startsWith("http"))}>
+                  <IconButton icon="refresh" label={t("shell.refresh")} disabled={relayBusy()} press={() => void loadRelay()} />
+                </If>
               </View>
-              <If when={props.pairedDevices.length === 0}>
-                <Text class={ui.note}>{t("pair.help")}</Text>
+              <Text class={ui.note}>{t("settings.relayHelp")}</Text>
+
+              <If when={!props.connection || !props.connection.id.startsWith("http")}>
+                <Text class={ui.body}>{t("relay.needConnection")}</Text>
+                <View class={ui.row}>
+                  <Action icon="server" tone="primary" label={t("shell.connectPC")} press={props.onOpenConnections} />
+                </View>
               </If>
-              <Each of={props.pairedDevices} key={(dev) => dev.server_id}>
-                {(pc) => (
-                  <View class="flex-row items-center justify-between gap-2 py-2 border-b border-border/50">
-                    <View class="flex-1 min-w-0">
-                      <Text class="text-sm font-medium text-foreground">{pc().name ?? pc().server_id}</Text>
-                      <Text class={ui.note}>{pc().relay}</Text>
+
+              <If when={Boolean(props.connection && props.connection.id.startsWith("http"))}>
+                <View class="gap-2">
+                  <Text class={ui.label}>{t("relay.url")}</Text>
+                  <Input
+                    class={ui.field}
+                    value={relayUrlDraft()}
+                    autoCapitalize="none" autoCorrect={false}
+                    accessibilityLabel={t("relay.url")}
+                    placeholder="wss://relay.ovis.sh"
+                    onChange={({ value }) => { relayUrlDraft.set(value); set("relayUrl", value); }}
+                  />
+                </View>
+
+                <If when={relayStatus() !== null}>
+                  <View class="rounded-lg border border-border bg-secondary/50 p-3 gap-1.5">
+                    <View class="flex-row items-center gap-2">
+                      <StatusDot status={relayPhaseDot(relayStatus()!.phase)} size={8} pulse={relayStatus()!.phase === "connecting"} />
+                      <Text class="text-xs font-semibold text-foreground">{t("relay.status")}: {relayPhaseLabel(relayStatus()!.phase)}</Text>
+                      <Text class="text-xs text-muted-foreground">· {t("relay.sessions", { count: relayStatus()!.sessions })}</Text>
                     </View>
-                    <Action label={t("pair.open")} disabled={props.working} press={() => props.onOpenPaired(pc())} />
-                    <Action tone="quiet" label={t("pair.forget")} disabled={props.working} press={() => props.onForgetPaired(pc().server_id)} />
+                    <Text class="text-xs font-mono text-muted-foreground">{relayStatus()!.relay}</Text>
+                    <If when={Boolean(relayStatus()!.server_id)}>
+                      <Text class="text-xs font-mono text-muted-foreground">{t("relay.serverId")}: {relayStatus()!.server_id}</Text>
+                    </If>
+                    <If when={Boolean(relayStatus()!.error)}>
+                      <Text class="text-xs text-destructive">{relayStatus()!.error}</Text>
+                    </If>
                   </View>
-                )}
-              </Each>
+
+                  <View class={ui.row}>
+                    <If when={relayStatus()!.phase === "off" || relayStatus()!.phase === "error"}>
+                      <Action tone="primary" label={t("relay.start")} disabled={relayBusy() || relayStatus()!.blocked !== null} press={() => void runRelayAction("/api/relay/start")} />
+                    </If>
+                    <If when={relayStatus()!.phase === "online" || relayStatus()!.phase === "connecting"}>
+                      <Action tone="quiet" label={t("relay.stop")} disabled={relayBusy()} press={() => void runRelayAction("/api/relay/stop")} />
+                    </If>
+                    <If when={relayStatus()!.phase === "online"}>
+                      <Action tone="primary" label={t("relay.pairCode")} disabled={relayBusy()} press={() => void requestPairCode()} />
+                      <Action tone="quiet" label={t("relay.pairLink")} disabled={relayBusy()} press={() => void requestPairLink()} />
+                    </If>
+                  </View>
+
+                  <If when={relayPairCode() !== null}>
+                    <View class="rounded-lg border border-border bg-card p-3 gap-1.5">
+                      <Text class={ui.note}>{t("relay.codeReady")}</Text>
+                      <Text class="font-mono text-lg font-semibold text-foreground" style={{ userSelect: "text" }}>{relayPairCode()!.code}</Text>
+                    </View>
+                  </If>
+
+                  <If when={relayPairLink() !== null}>
+                    <View class="rounded-lg border border-border bg-card p-3 gap-1.5">
+                      <Text class={ui.note}>{t("relay.linkReady")}</Text>
+                      <Text class="font-mono text-xs text-foreground" style={{ userSelect: "text" }}>{relayPairLink()!.url}</Text>
+                    </View>
+                  </If>
+
+                  <View class="pt-1">
+                    <Action tone="danger" label={t("relay.resetIdentity")} disabled={relayBusy()} press={() => void runRelayAction("/api/relay/reset-identity")} />
+                  </View>
+                </If>
+
+                <If when={relayError() !== ""}>
+                  <Notice error text={relayError()} onDismiss={() => relayError.set("")} />
+                </If>
+              </If>
             </View>
 
             <View class={ui.group} style={cardElevation(false)}>

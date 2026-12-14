@@ -1,10 +1,11 @@
 import { computed, Scroll, Text, View } from "nsh";
-import { Button, ContextMenu, Menu, MenuItem } from "nsh/base";
+import { Button, ContextMenu, Menu, MenuItem, Tab, Tabs } from "nsh/base";
 import type { HerdrPane, HerdrTab, SessionSnapshot } from "../vendor/ovis/shared/protocol.ts";
 import { IconButton, shift, ui } from "./Atlas.tsx";
 import { AgentMark, Icon, StatusDot, type IconName } from "./Icons.tsx";
 import { t, type Copy } from "./i18n.ts";
-import { mapStatusDot } from "./Sidebar.tsx";
+import { mapStatusDot, paneSessionTitle } from "./Sidebar.tsx";
+import { agentDisplayName } from "../vendor/ovis/shared/agent-names.ts";
 
 type Kind = "pane" | "tab" | "workspace";
 const kinds = ["pane", "tab", "workspace"] as const;
@@ -56,8 +57,11 @@ export function TopBar(p: TopBarProps) {
       const pane = panes.find(candidate => candidate.pane_id === p.chosenPane?.pane_id) ?? panes.find(candidate => candidate.focused) ?? panes[0];
       const place = index + 1;
       const given = tab.label?.trim();
-      const label = given && given !== String(place) ? given : p.tabTitles?.[tab.tab_id]?.trim() || pane?.label?.trim() || t("workspace.tabNumber", { number: place });
-      const agent = pane?.agent || pane?.display_agent || panes.find(candidate => candidate.agent)?.agent;
+      const agent = pane?.display_agent || pane?.agent || panes.find(candidate => candidate.agent)?.agent;
+      const learned = paneSessionTitle(pane, p.tabTitles?.[tab.tab_id]);
+      const label = given && given !== String(place)
+        ? given
+        : learned || pane?.label?.trim() || (agent ? agentDisplayName(agent) : t("workspace.tabNumber", { number: place }));
       return { tab, label, agent, pane };
     }).filter(item => item.pane);
   });
@@ -117,12 +121,28 @@ export function TopBar(p: TopBarProps) {
     </View>
     <If when={p.connected && p.chosenPane !== undefined}>
       <If when={Boolean(p.onChangeLens)}>
-        <View testID="topbar-lens-switch" accessibilityLabel={t("shell.lens")} class="shrink-0 flex-row items-center gap-0.5 rounded-md bg-secondary p-0.5">
-          <Each of={lenses} key={option => option.id}>{option => <Button selected={p.lens === option().id} accessibilityLabel={t(option().label)} onPress={() => p.onChangeLens?.(option().id)}
-            class={`h-6 flex-row items-center justify-center gap-1 rounded px-1.5 border border-transparent focus-visible:border-ring ${p.lens === option().id ? "bg-card" : "hover:bg-accent"}`} style={shift()}>
-            <Icon name={option().icon} size={13} tone={p.lens === option().id ? "foreground" : "muted"} /><If when={!p.compact}><Text class={`text-xs ${p.lens === option().id ? "font-semibold text-foreground" : "text-muted-foreground"}`}>{t(option().label)}</Text></If>
-          </Button>}</Each>
-        </View>
+        <Tabs
+          testID="topbar-lens-switch"
+          orientation="horizontal"
+          accessibilityLabel={t("shell.lens")}
+          class="shrink-0 flex-row items-center rounded-lg bg-secondary p-0.5 border border-border/70"
+          indicatorClass="inset-y-0.5 rounded-md bg-card border border-border/80"
+          indicatorStyle={{ boxShadow: [{ x: 0, y: 1, blur: 2, spread: 0, color: "rgba(0, 0, 0, 0.06)" }] }}
+        >
+          <Each of={lenses} key={option => option.id}>{option => (
+            <Tab
+              selected={p.lens === option().id}
+              accessibilityLabel={t(option().label)}
+              onPress={() => { if (p.lens !== option().id) p.onChangeLens?.(option().id); }}
+              class="h-6 flex-row items-center justify-center gap-1 rounded-md px-2 z-10 focus-visible:border-ring"
+            >
+              <Icon name={option().icon} size={13} tone={p.lens === option().id ? "foreground" : "muted"} />
+              <If when={!p.compact}>
+                <Text class={`text-xs ${p.lens === option().id ? "font-semibold text-foreground" : "font-medium text-muted-foreground"}`}>{t(option().label)}</Text>
+              </If>
+            </Tab>
+          )}</Each>
+        </Tabs>
       </If>
       <If when={Boolean(p.onToggleFiles)}><Button testID="topbar-files-btn" selected={p.filesOpen} accessibilityLabel={t("tool.files")} class={`${roundControl} h-7 w-7 focus-visible:border-ring ${p.filesOpen ? "bg-accent" : ""}`} onPress={p.onToggleFiles}><Icon name="folderOpen" size={14} tone={p.filesOpen ? "foreground" : "muted"} /></Button></If>
     </If>

@@ -9,12 +9,12 @@ import { Icon, StatusDot, type IconName, type IconTone } from "./Icons.tsx";
  * and no Unicode/emoji icon stand-ins.
  */
 
-/** Smooth color and opacity transition across theme changes and hover/press states. */
-export function shift(duration = 150): ViewStyle {
+/** Smooth color and transform transition with crisp ease-out curve. */
+export function shift(duration = 160): ViewStyle {
   return {
     transitionProperty: "background-color, border-color, color, opacity, transform",
     transitionDuration: reduceMotion() ? 0 : duration,
-    transitionTimingFunction: "ease-out",
+    transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
   };
 }
 
@@ -353,8 +353,13 @@ export function ThemeTile(p: {
   );
 }
 
-/** Short native fade + subtle rise entrance motion; respects `reduceMotion()`. */
+/** Native spring-driven rise & fade entrance motion; respects `reduceMotion()`. */
 export function Reveal(p: { class?: string; style?: ViewStyle; children?: JSX.Element }) {
-  const motion = createMotion({ enter: { keyframes: { opacity: [0.2, 1], translateY: [3, 0] }, duration: 140 } });
+  const motion = createMotion({
+    enter: {
+      keyframes: { opacity: [0, 1], translateY: [10, 0] },
+      spring: { stiffness: 360, damping: 32, mass: 0.85 },
+    },
+  });
   return <View class={p.class} style={reduceMotion() ? p.style : [motion.style, p.style]}>{p.children}</View>;
 }

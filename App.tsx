@@ -3,7 +3,7 @@ import { cleanup, computed, effect, keymap, LayoutAnimation, mount, openUrl, red
 import { Dialog, Input, Terminal, type TerminalRef } from "nsh/base";
 import { Application, Tray, Window, type WindowRef } from "nsh/desktop";
 import appIcon from "./fixtures/assets/icon.png";
-import type { Machine, PendingMessage, SessionSnapshot } from "./vendor/ovis/shared/protocol.ts";
+import type { HerdrPane, Machine, PendingMessage, SessionSnapshot } from "./vendor/ovis/shared/protocol.ts";
 import type { RelayDevice } from "./vendor/ovis/shared/relay-device.ts";
 import { devices, directConnection, fetchSnapshot, machinePath, messageOf, paneInSnapshot, PaneSession, relayConnection, type Connection } from "./lib/client.ts";
 import { PaneTools } from "./lib/PaneTools.tsx";
@@ -12,9 +12,10 @@ import { restoreLanguage, show, t, type Copy } from "./lib/i18n.ts";
 import { Action, FieldLabel, Notice, Reveal, shift, ui } from "./lib/Atlas.tsx";
 import { restoreAppearance } from "./lib/theme.ts";
 import { appSettings, restoreAppSettings, SHORTCUT_DEFINITIONS, shortcutFor, updateAppSettings } from "./lib/settings.ts";
-import { Sidebar } from "./lib/Sidebar.tsx";
+import { paneSessionTitle, Sidebar } from "./lib/Sidebar.tsx";
 import { TopBar } from "./lib/TopBar.tsx";
 import { SplitCanvas } from "./lib/SplitCanvas.tsx";
+import { InactiveTerminalView } from "./lib/InactivePanePreview.tsx";
 import { ChatPane } from "./lib/ChatPane.tsx";
 import { ComposerBar } from "./lib/ComposerBar.tsx";
 import { FilesPanel } from "./lib/FilesPanel.tsx";
@@ -64,6 +65,7 @@ function App() {
   const model = signal<PaneModelState | null>(null);
   const commands = signal<SlashCommand[]>([]);
   const agents = signal<AgentKind[]>([]);
+  const paneTitles = signal<Readonly<Record<string, string>>>({});
   const showNew = signal(false);
   const watching = signal(true);
   const consentOpen = signal(false);
@@ -102,6 +104,28 @@ function App() {
   const connectedEmpty = computed(() => !connecting() && connection() !== null && snapshot() !== null && chosen() === undefined);
   const connectionsOpen = computed(() => connecting() || !connection());
   const workspaceName = computed(() => snapshot()?.workspaces.find(w => w.workspace_id === chosen()?.workspace_id)?.label || chosen()?.workspace_id || "");
+  const rememberPaneTitle = (paneId: string, title: string): void => {
+    const clean = title.trim();
+    if (!clean || paneTitles()[paneId] === clean) return;
+    paneTitles.update(current => ({ ...current, [paneId]: clean }));
+  };
+  const tabTitles = computed<Readonly<Record<string, string>>>(() => {
+    const titles = paneTitles();
+    const result: Record<string, string> = {};
+    for (const pane of snapshot()?.panes ?? []) {
+      const value = paneSessionTitle(pane, titles[pane.pane_id]);
+      if (value && (!result[pane.tab_id] || pane.pane_id === selected())) result[pane.tab_id] = value;
+    }
+    return result;
+  });
+  const windowTitle = computed(() => {
+    const active = chosen();
+    const sessionTitle = paneSessionTitle(active, active ? paneTitles()[active.pane_id] : undefined);
+    const ws = workspaceName();
+    if (sessionTitle && ws && sessionTitle !== ws) return `${sessionTitle} · ${ws} · Ovis`;
+    if (sessionTitle) return `${sessionTitle} · Ovis`;
+    return ws ? `${ws} · Ovis` : "Ovis";
+  });
   const canManage = computed(() => connection() !== null && !watching() && !working() && !machines().find(pc => pc.id === machine())?.view_only);
   const submitting = computed(() => { const id = selected(); return id !== null && (submittingPanes()[id] ?? 0) > 0; });
   const editingSurface = computed(() => !connectionsOpen() && !settings() && !showNew());
@@ -109,7 +133,6 @@ function App() {
 
   void restoreLanguage().catch(report);
   void restoreAppearance().catch(report);
-  void restoreAppSettings().catch(report);
   void readHostInfo().then(host.set).catch(report);
   const savePaired = async (): Promise<void> => { paired.set(await devices.list()); };
   const cancel = (): void => {
@@ -261,7 +284,9 @@ function App() {
       if (generation !== ticket || controller.signal.aborted) { active.close(); return; }
       await useConnection(active, kind);
       code.set("");
-      await Storage.setItem("ovis:last-address", address());
+      if (kind === "direct") {
+        await updateAppSettings({ connectionMode: "direct", directAddress: address().trim() });
+      }
     } catch (cause) { if (generation === ticket && !controller.signal.aborted) connectionIssue.set({kind, message:() => messageOf(cause)}); }
     finally { if (generation === ticket) { working.set(false); relayWorking.set(false); attempt = undefined; } }
   };
@@ -331,10 +356,23 @@ function App() {
       const active = await local.start();
       if (generation !== ticket) { active.close(); return; }
       await useConnection(active, "private");
+      void updateAppSettings({ connectionMode: "private" }).catch(report);
     } catch (cause) { if (generation === ticket) report(cause); }
     finally { if (generation === ticket) working.set(false); }
   };
-  void openLocal();
+  void restoreAppSettings().then(() => {
+    const prefs = appSettings();
+    address.set(prefs.directAddress);
+    relay.set(prefs.relayUrl);
+    if (prefs.connectionMode === "direct") {
+      void connect("direct");
+    } else {
+      void openLocal();
+    }
+  }).catch((cause) => {
+    report(cause);
+    void openLocal();
+  });
   cleanup(() => { void setKeepAwake(false); Tray.set(null); void local.stop(); });
   const showMainWindow = (): void => { mainWindow?.show(); mainWindow?.focus(); };
   const hideToTray = (): void => { if (mainWindow) mainWindow.hide(); };
@@ -401,7 +439,6 @@ function App() {
     });
   });
   void savePaired().catch(report);
-  void Storage.getItem("ovis:last-address").then((saved) => { if (saved) address.set(saved); }).catch(report);
   const forget = (id: string) => { void devices.remove(id).then(savePaired).catch(report); };
   cleanup(disconnect);
   const selectedLabel = (kind: "workspace" | "tab" | "pane"): string => kind === "workspace" ? workspaceName() : kind === "tab" ? (tabs().find(tab => tab.tab_id === chosen()?.tab_id)?.label || t("workspace.tabNumber", {number:tabs().find(tab => tab.tab_id === chosen()?.tab_id)?.number ?? ""})) : chosen() ? paneLabel(chosen()!) : "";
@@ -517,19 +554,53 @@ function App() {
   const docked = computed(() => !compact() && appSettings().fileOpen === "panel");
   const tabPanes = computed(() => snapshot()?.panes.filter(p => p.tab_id === chosen()?.tab_id) ?? []);
   const terminalVisible = computed(() => editingSurface() && Boolean(chosen()) && tool() === null && !(filesOpen() && !docked()));
-  const renderPane = () => <View class="flex-1 min-w-0 min-h-0 relative">
-    <View class="absolute inset-0" style={{visibility:tool() === null ? "visible" : "hidden", pointerEvents:terminalVisible() ? "auto" : "none"}}>
-      <Terminal ref={ref => { terminal = ref; }} class="flex-1 px-3 py-2" style={{backgroundColor:token("terminal")}} scrollback={10000}
-        fontFamily={terminalFont(appSettings().terminalLigatures)}
-        fontSize={fontSize()} lineHeight={fontSize()+5} cursorClass="bg-foreground/70" accessibilityLabel={t("tool.terminalLabel")}
-        onData={({data}) => { if (!session?.input(data)) { draft.update(text => text+data); error.set(() => t("message.terminalPaused")); } }}
-        onResize={({cols,rows}) => { if (cols <= 1 || rows <= 1) return; measuredGrid={cols,rows}; if (terminalVisible() || !inputReady()) session?.resize(cols,rows); }}/>
-    </View>
-    <If when={tool() === "chat"}><ChatPane connection={connection()} machine={machine()} pane={chosen()} visible={editingSurface()} revision={contentRevision()} onOpenTerminal={() => chooseTool(null)}/></If>
-    <If when={tool() === "prompt"}><PaneTools connection={connection()} machine={machine()} pane={chosen()} readOnly={watching()} active="prompt" visible={editingSurface()} revision={contentRevision()} report={report} clearError={() => error.set("")} close={() => chooseTool("chat")}/></If>
-  </View>;
+  const focusTerminal = (): void => {
+    if (!terminalVisible()) return;
+    terminal?.focus();
+    setTimeout(() => { if (terminalVisible()) terminal?.focus(); }, 0);
+  };
+  effect(() => {
+    selected();
+    if (terminalVisible()) focusTerminal();
+  });
+  const renderPane = (pane: () => HerdrPane | undefined, isSelected: () => boolean) => {
+    const showChat = computed(() => {
+      const current = pane();
+      if (!current) return false;
+      if (isSelected()) return tool() === "chat";
+      const view = appSettings().defaultView;
+      return hasPaneAgent(current) && (view === "chat" || view === "auto");
+    });
+    return <View class="flex-1 min-w-0 min-h-0"
+      onLayout={({bounds}) => { if (isSelected()) laneWidth.set(bounds.size.width); }}
+      onPress={() => { const current = pane(); if (current && !isSelected()) selectPane(current.pane_id); }}>
+      <View class="flex-1 min-w-0 min-h-0 relative" style={{pointerEvents:isSelected() ? "auto" : "none"}}>
+        <If when={isSelected()}>
+          <View class="absolute inset-0" style={{visibility:tool() === null ? "visible" : "hidden", pointerEvents:terminalVisible() ? "auto" : "none"}}>
+            <Terminal ref={ref => { terminal = ref; if (ref && terminalVisible()) focusTerminal(); }} class="flex-1 px-3 py-2" style={{backgroundColor:token("terminal")}} scrollback={10000}
+              fontFamily={terminalFont(appSettings().terminalLigatures)}
+              fontSize={fontSize()} lineHeight={fontSize()+5} cursorClass="bg-foreground/70" accessibilityLabel={t("tool.terminalLabel")}
+              onData={({data}) => { if (!session?.input(data)) { draft.update(text => text+data); error.set(() => t("message.terminalPaused")); } }}
+              onResize={({cols,rows}) => { if (cols <= 1 || rows <= 1) return; measuredGrid={cols,rows}; if (terminalVisible() || !inputReady()) session?.resize(cols,rows); }}/>
+          </View>
+        </If>
+        <If when={!isSelected() && !showChat() && Boolean(pane())}>
+          <InactiveTerminalView connection={connection()} machine={machine()} pane={pane()!} visible={editingSurface()} />
+        </If>
+        <If when={showChat() && Boolean(pane())}>
+          <ChatPane connection={connection()} machine={machine()} pane={pane()} visible={editingSurface()} revision={contentRevision()} onTitle={rememberPaneTitle} onOpenTerminal={() => { const current = pane(); if (current) { if (!isSelected()) selectPane(current.pane_id); chooseTool(null); } }}/>
+        </If>
+        <If when={isSelected() && tool() === "prompt"}>
+          <PaneTools connection={connection()} machine={machine()} pane={chosen()} readOnly={watching()} active="prompt" visible={editingSurface()} revision={contentRevision()} report={report} clearError={() => error.set("")} close={() => chooseTool("chat")}/>
+        </If>
+      </View>
+      <If when={isSelected() && tool() === "chat" && hasPaneAgent(pane())}><ComposerBar paneWidth={laneWidth()} pane={pane()!} draft={draft()} lens="chat" inputReady={inputReady()} canManage={canManage()} working={working()} submitting={submitting()} canQueue={canQueue()} pending={pending()} commands={commands()}
+        modelState={model()} activePrompt={null} promptBusy={false} onDraftChange={draft.set} onSubmit={delivery => void submit(delivery)} onInterrupt={interrupt} onPendingAction={(id,change) => void changePending(id,change)}
+        onSelectModel={change => void selectModel(change)} onQuickReply={value => { draft.set(value); void submit("immediate"); }}/></If>
+    </View>;
+  };
   return (
-    <Window id="main" ref={ref => { mainWindow = ref; }} title={workspaceName() ? workspaceName()+" · Ovis" : "Ovis"} defaultSize={{width:1280,height:840}} minSize={{width:800,height:560}} restoreBounds closeOnPress={false} onClosePress={hideToTray}>
+    <Window id="main" ref={ref => { mainWindow = ref; }} title={windowTitle()} defaultSize={{width:1280,height:840}} minSize={{width:800,height:560}} restoreBounds closeOnPress={false} onClosePress={hideToTray}>
       <View class="flex-1 flex-row bg-background" onLayout={({bounds}) => compact.set(bounds.size.width < 1000)}>
         <If when={!appSettings().sidebarCollapsed}><View style={{width:compact() ? 240 : appSettings().sidebarWidth}}>
           <Sidebar connected={Boolean(connection())} working={working()} canManage={canManage()} source={source()} pcDisplayName={host()?.hostname ?? machineName()} homeDir={host()?.home ?? null}
@@ -550,7 +621,7 @@ function App() {
         </View></If>
         <View class="flex-1 min-w-0">
           <TopBar sidebarCollapsed={appSettings().sidebarCollapsed} connected={Boolean(connection())} canManage={canManage()} compact={compact()} statusText={status()} snapshot={snapshot()} tabs={tabs()} activeTabId={chosen()?.tab_id ?? null}
-            chosenPane={chosen()} lens={tool() === "chat" ? "chat" : "terminal"} filesOpen={filesOpen()} hasPrompt={hasPaneAgent(chosen())}
+            chosenPane={chosen()} lens={tool() === "chat" ? "chat" : "terminal"} filesOpen={filesOpen()} hasPrompt={hasPaneAgent(chosen())} tabTitles={tabTitles()}
             onExpandSidebar={toggleSidebar} onSelectTab={selectTab} onNewTab={() => { if (chosen()) beginCreate(chosen()!.workspace_id); }}
             onCloseTab={tab => { selectTab(tab.tab_id); requestClose("tab"); }} onRenameTab={tab => { selectTab(tab.tab_id); requestRename("tab"); }} onSplitRight={() => split("right")} onSplitDown={() => split("down")}
             onChangeLens={lens => { back(); chooseTool(lens === "chat" ? "chat" : null); }} onToggleFiles={toggleFiles} onTogglePrompt={() => chooseTool(tool() === "prompt" ? "chat" : "prompt")}
@@ -558,29 +629,25 @@ function App() {
           <If when={Boolean(updateBanner())}><View class="bg-card border-b border-border px-4 py-2"><Text class="text-xs text-foreground">{updateBanner()}</Text></View></If>
           <If when={error() !== "" && !showNew()}><Notice error text={show(error())} onDismiss={() => error.set("")}/></If>
           <View class="flex-1 min-h-0 relative">
-            <If when={connectionsOpen()}><ConnectionsView compact={compact()} connected={Boolean(connection())} working={working()} relayWorking={relayWorking()} discovered={host()?.discovered} paired={paired()} code={code()} relay={relay()} address={address()}
-              localStatus={localStatus()} connectionIssue={connectionIssue()} verification={verification()} consentOpen={consentOpen()} onCodeChange={value => {code.set(value);connectionIssue.set(null);}} onRelayChange={relay.set}
-              onAddressChange={value => {address.set(value);connectionIssue.set(null);}} onConnectRelay={device => void connect("relay",device)} onConnectDirect={() => void connect("direct")} onForgetDevice={forget}
-              onOpenLocal={restart => void openLocal(restart)} onResolveConsent={() => consent?.resolve()} onCancelPairing={cancel} onBack={back}/></If>
+            <If when={connectionsOpen()}><ConnectionsView compact={compact()} connected={Boolean(connection())} working={working()} discovered={host()?.discovered} address={address()}
+              localStatus={localStatus()} connectionIssue={connectionIssue()?.kind === "direct" ? { kind: "direct", message: connectionIssue()!.message } : null}
+              onAddressChange={value => {address.set(value);connectionIssue.set(null);}} onConnectDirect={() => void connect("direct")}
+              onOpenLocal={restart => void openLocal(restart)} onBack={back}/></If>
             <If when={connectedEmpty()}><View class="flex-1 items-center justify-center p-5 gap-3"><Icon name="folder" size={24} tone="muted"/><Text class={ui.title}>{t("workspace.empty")}</Text>
               <Text class={ui.note}>{source() === "private" ? t("workspace.emptyLocal") : t("workspace.emptyRemote")}</Text><View><Action label={t("workspace.create")} tone="primary" disabled={!canManage()} press={() => beginCreate()}/></View></View></If>
             <If when={!connectionsOpen() && Boolean(chosen())}><View class="flex-1 min-h-0 flex-row">
-              <View class="flex-1 min-w-0 min-h-0" onLayout={({bounds}) => laneWidth.set(bounds.size.width)}>
+              <View class="flex-1 min-w-0 min-h-0">
                 <SplitCanvas layout={snapshot()?.layouts.find(l => l.tab_id === chosen()?.tab_id)} tabPanes={tabPanes()} selectedPaneId={selected()} canManage={canManage()} onSelectPane={selectPane}
                   onSplitPane={(id,direction) => void action("pane/split",{pane_id:id,direction})} onZoomPane={(id,zoomed) => void action("pane/zoom",{pane_id:id,mode:zoomed ? "off" : "on"})}
-                  onClosePane={pane => { selectPane(pane.pane_id); requestClose("pane"); }} onRatioChange={(id,path,ratio) => { if (canManage()) void action("layout/ratio",{tab_id:id,path,ratio}); }} renderActivePaneContent={renderPane}
-                  renderInactivePanePreview={pane => <View class="p-3 gap-1"><Action label={paneLabel(pane)} icon="terminal" tone="quiet" press={() => selectPane(pane.pane_id)}/><Text class={ui.note}>{pane.cwd}</Text></View>}/>
-                <If when={tool() !== "prompt"}><ComposerBar paneWidth={laneWidth()} pane={chosen()!} draft={draft()} lens={tool() === "chat" ? "chat" : "terminal"} inputReady={inputReady()} canManage={canManage()} working={working()} submitting={submitting()} canQueue={canQueue()} pending={pending()} commands={commands()}
-                  modelState={model()} activePrompt={null} promptBusy={false} onDraftChange={draft.set} onSubmit={delivery => void submit(delivery)} onInterrupt={interrupt} onPendingAction={(id,change) => void changePending(id,change)}
-                  onSelectModel={change => void selectModel(change)} onQuickReply={value => { draft.set(value); void submit("immediate"); }}/></If>
+                  onClosePane={pane => { selectPane(pane.pane_id); requestClose("pane"); }} onRatioChange={(id,path,ratio) => { if (canManage()) void action("layout/ratio",{tab_id:id,path,ratio}); }} paneTitles={paneTitles()} renderPane={renderPane}/>
               </View>
               <If when={filesOpen()}><Reveal class={docked() ? "w-[370px] border-l border-border bg-background" : "absolute inset-0 bg-background"}><FilesPanel connection={connection()} machine={machine()} pane={chosen()} readOnly={watching()} docked={docked()} report={report} clearError={() => error.set("")} onClose={() => filesOpen.set(false)}/></Reveal></If>
             </View></If>
           </View>
           <DesktopStatus connection={connection()} machine={machines().find(pc => pc.id === machine())} name={machineName()} workspace={workspaceName()} compact={compact()} status={show(status())} ready={inputReady()}/>
         </View>
-        <If when={settings() && host() !== null}><SettingsModal initialPage={settingsPage()} compact={compact()} hostInfo={host()!} localStatus={localStatus()} agents={agents()} pairedDevices={paired()} working={working()} report={report}
-          onOpenLocal={restart => void openLocal(restart)} onOpenConnections={showConnections} onOpenPaired={device => {showConnections();void connect("relay",device);}} onForgetPaired={forget} onClose={() => settings.set(false)}/></If>
+        <If when={settings() && host() !== null}><SettingsModal initialPage={settingsPage()} compact={compact()} connection={connection()} hostInfo={host()!} localStatus={localStatus()} agents={agents()} pairedDevices={paired()} working={working()} report={report}
+          onOpenLocal={restart => void openLocal(restart)} onConnectDirect={url => { settings.set(false); address.set(url); void connect("direct"); }} onOpenConnections={showConnections} onOpenPaired={device => {showConnections();void connect("relay",device);}} onForgetPaired={forget} onClose={() => settings.set(false)}/></If>
         <If when={showNew()}><NewSessionModal mode={newTabWorkspace() ? "tab" : "workspace"} workspaceId={newTabWorkspace()} workspaceLabel={snapshot()?.workspaces.find(w => w.workspace_id === newTabWorkspace())?.label} defaultFolder={newTabWorkspace() ? snapshot()?.panes.find(p => p.workspace_id === newTabWorkspace())?.cwd ?? undefined : undefined} machineName={machineName()} machineId={machine()} connection={connection()} agents={agents()} canManage={canManage()} working={working()} error={show(error())} report={report} onSubmit={createSession} onCancel={() => showNew.set(false)}/></If>
         <If when={paletteOpen()}><CommandPaletteModal open snapshot={snapshot()} selectedPaneId={selected()} canManage={canManage()} onClose={() => paletteOpen.set(false)} onSelectPane={selectPane} onRunAction={runCommand}/></If>
         <If when={rename() !== null || closing() !== null}><Dialog open animation={reduceMotion() ? "none" : "fade"} class="w-96 max-w-[90%] self-center bg-card rounded-xl border border-border p-4 gap-3" backdropClass="bg-black/50" onOpenChange={({open}) => {if (!open) {rename.set(null);closing.set(null);}}}>

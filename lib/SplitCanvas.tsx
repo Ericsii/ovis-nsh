@@ -113,8 +113,8 @@ export interface SplitCanvasProps {
   readonly onZoomPane: (paneId: string, zoomedNow: boolean) => void;
   readonly onClosePane: (pane: HerdrPane) => void;
   readonly onRatioChange: (tabId: string, path: boolean[], ratio: number) => void;
-  readonly renderActivePaneContent: (pane: HerdrPane, isSplit: boolean) => JSX.Element;
-  readonly renderInactivePanePreview: (pane: HerdrPane) => JSX.Element;
+  readonly paneTitles?: Readonly<Record<string, string>>;
+  readonly renderPane: (pane: () => HerdrPane | undefined, isSelected: () => boolean, isSplit: boolean) => JSX.Element;
 }
 
 export function SplitCanvas(props: SplitCanvasProps) {
@@ -149,7 +149,7 @@ export function SplitCanvas(props: SplitCanvasProps) {
             >
               <Button
                 selected={isSelected()}
-                accessibilityLabel={pane() ? displayPaneLabel(pane()!) : node.paneId}
+                accessibilityLabel={pane() ? displayPaneLabel(pane()!, props.paneTitles?.[node.paneId]) : node.paneId}
                 onPress={() => props.onSelectPane(node.paneId)}
                 class="flex-1 min-w-0 flex-row items-center gap-1.5 text-left"
               >
@@ -158,7 +158,7 @@ export function SplitCanvas(props: SplitCanvasProps) {
                   style={{ numberOfLines: 1 }}
                   class={isSelected() ? "text-xs font-semibold text-foreground" : "text-xs font-medium text-muted-foreground"}
                 >
-                  {pane() ? displayPaneLabel(pane()!) : node.paneId}
+                  {pane() ? displayPaneLabel(pane()!, props.paneTitles?.[node.paneId]) : node.paneId}
                 </Text>
               </Button>
               <View class="flex-row items-center gap-0.5">
@@ -189,8 +189,7 @@ export function SplitCanvas(props: SplitCanvasProps) {
             </View>
           </If>
           <View class="flex-1 min-h-0">
-            <If when={isSelected() && Boolean(pane())}>{untracked(() => props.renderActivePaneContent(pane()!, showHeader))}</If>
-            <If when={!isSelected() && Boolean(pane())}>{props.renderInactivePanePreview(pane()!)}</If>
+            {untracked(() => props.renderPane(pane, isSelected, showHeader))}
           </View>
         </View>
       );

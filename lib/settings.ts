@@ -13,6 +13,7 @@ export type DoneAlerts = "off" | "long" | "all";
 export type MarkdownStyle = "default" | "editorial" | "compact";
 export type ClaudeLaunchMode = "default" | "plan" | "acceptEdits" | "bypassPermissions";
 export type CodexLaunchMode = "default" | "read-only" | "workspace-write" | "full-auto";
+export type ConnectionMode = "private" | "direct";
 
 export interface AppSettings {
   readonly density: Density;
@@ -59,6 +60,9 @@ export interface AppSettings {
   readonly pinnedWorkspaces: readonly string[];
   readonly recentFolders: readonly string[];
   readonly shortcutOverrides: Readonly<Record<string, string>>;
+  readonly connectionMode: ConnectionMode;
+  readonly directAddress: string;
+  readonly relayUrl: string;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -106,6 +110,9 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   pinnedWorkspaces: [],
   recentFolders: [],
   shortcutOverrides: {},
+  connectionMode: "private",
+  directAddress: "http://127.0.0.1:7317",
+  relayUrl: "wss://relay.ovis.sh",
 };
 
 export const SHORTCUT_DEFINITIONS: readonly {
@@ -137,6 +144,7 @@ export const appSettings = signal<AppSettings>(DEFAULT_APP_SETTINGS);
 
 const SETTINGS_KEY = "ovis:settings";
 const LEGACY_FONT_KEY = "ovis:font-size";
+const LEGACY_ADDRESS_KEY = "ovis:last-address";
 let settingsEpoch = 0;
 
 function clamp(n: number, min: number, max: number, fallback: number): number {
@@ -203,14 +211,22 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
           .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== ""),
       )
       : {},
+    connectionMode: rec.connectionMode === "direct" ? "direct" : "private",
+    directAddress: typeof rec.directAddress === "string" && rec.directAddress.trim() !== ""
+      ? rec.directAddress.trim()
+      : DEFAULT_APP_SETTINGS.directAddress,
+    relayUrl: typeof rec.relayUrl === "string" && rec.relayUrl.trim() !== ""
+      ? rec.relayUrl.trim()
+      : DEFAULT_APP_SETTINGS.relayUrl,
   };
 }
 
 export async function restoreAppSettings(): Promise<void> {
   const before = settingsEpoch;
-  const [saved, legacyFont] = await Promise.all([
+  const [saved, legacyFont, legacyAddress] = await Promise.all([
     Storage.getItem(SETTINGS_KEY),
     Storage.getItem(LEGACY_FONT_KEY),
+    Storage.getItem(LEGACY_ADDRESS_KEY),
   ]);
   if (before !== settingsEpoch) return;
   let parsed: Record<string, unknown> = {};
@@ -222,6 +238,9 @@ export async function restoreAppSettings(): Promise<void> {
   }
   if (parsed.terminalFontSize === undefined && legacyFont && Number(legacyFont) >= 10 && Number(legacyFont) <= 24) {
     parsed.terminalFontSize = Number(legacyFont);
+  }
+  if (parsed.directAddress === undefined && legacyAddress && legacyAddress.trim() !== "") {
+    parsed.directAddress = legacyAddress.trim();
   }
   appSettings.set(sanitizeAppSettings(parsed));
 }
@@ -235,6 +254,9 @@ export async function updateAppSettings(patch: Partial<AppSettings> | ((prev: Ap
   await Storage.setItem(SETTINGS_KEY, JSON.stringify(next));
   if (delta.terminalFontSize !== undefined) {
     await Storage.setItem(LEGACY_FONT_KEY, String(next.terminalFontSize));
+  }
+  if (delta.directAddress !== undefined) {
+    await Storage.setItem(LEGACY_ADDRESS_KEY, next.directAddress);
   }
 }
 

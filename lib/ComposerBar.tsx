@@ -1,7 +1,8 @@
-import { cleanup, effect, keymap, Scroll, signal, Text, token, View, type InputRef, type ViewRef } from "nsh";
+import { cleanup, createMotion, effect, keymap, reduceMotion, Scroll, signal, Text, token, View, type InputRef, type ViewRef } from "nsh";
 import { Button, Input, Menu, MenuItem } from "nsh/base";
 import type { HerdrPane, InteractivePrompt, PendingMessage, SlashCommand } from "../vendor/ovis/shared/protocol.ts";
 import type { PaneModelState } from "../vendor/ovis/shared/pane-model.ts";
+import { agentDisplayName } from "../vendor/ovis/shared/agent-names.ts";
 import { Action, cardElevation, IconButton, Reveal, shift, ui } from "./Atlas.tsx";
 import { Icon } from "./Icons.tsx";
 import { t } from "./i18n.ts";
@@ -171,6 +172,12 @@ export interface ComposerBarProps {
 
 export function ComposerBar(props: ComposerBarProps) {
   const focused = signal(false);
+  const dockMotion = createMotion({
+    enter: {
+      keyframes: { opacity: [0, 1], translateY: [28, 0] },
+      spring: { stiffness: 340, damping: 32, mass: 0.9 },
+    },
+  });
 
   const matchingSlashCommands = () => {
     const text = props.draft;
@@ -182,6 +189,10 @@ export function ComposerBar(props: ComposerBarProps) {
       .slice(0, 6);
   };
 
+  const composerTarget = () => {
+    const agent = props.pane.display_agent || props.pane.agent || props.pane.agent_kind || props.pane.agent_session?.agent || "";
+    return agent ? agentDisplayName(agent) : displayPaneLabel(props.pane);
+  };
   const canSend = () =>
     props.inputReady
     && props.canManage
@@ -197,7 +208,11 @@ export function ComposerBar(props: ComposerBarProps) {
     || props.pane.agent_status === "working";
 
   return (
-    <View testID="composer-dock" class="w-full self-center bg-background pt-1 pb-3.5 px-4 gap-1.5" style={{ maxWidth: chatLaneWidth(props.paneWidth) }}>
+    <View
+      testID="composer-dock"
+      class="w-full self-center bg-background pt-1 pb-3.5 px-4 gap-1.5"
+      style={reduceMotion() ? { maxWidth: chatLaneWidth(props.paneWidth) } : [dockMotion.style, { maxWidth: chatLaneWidth(props.paneWidth) }]}
+    >
       {/* Interactive Prompt Card docked above Composer when agent asks a question/approval */}
       <If when={props.activePrompt !== null && props.onAnswerPrompt}>
         <DockedPromptCard
@@ -284,7 +299,7 @@ export function ComposerBar(props: ComposerBarProps) {
             class="flex-1 min-w-0 max-h-28 text-sm text-foreground bg-transparent py-0.5"
             multiline
             value={props.draft}
-            placeholder={t("message.placeholder", { target: displayPaneLabel(props.pane) })}
+            placeholder={t("message.placeholder", { target: composerTarget() })}
             accessibilityLabel={t("message.draft")}
             onFocus={() => focused.set(true)}
             onBlur={() => focused.set(false)}

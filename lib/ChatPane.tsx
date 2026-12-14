@@ -18,6 +18,36 @@ export interface ChatPaneProps {
   readonly visible: boolean;
   readonly revision: number;
   readonly onOpenTerminal?: () => void;
+  readonly onTitle?: (paneId: string, title: string) => void;
+}
+
+function firstUserTitle(transcript: Transcript): string | null {
+  for (const turn of transcript.turns) {
+    if (turn.role !== "user") continue;
+    for (const part of turn.parts) {
+      if (part.kind !== "text") continue;
+      const line = part.text.replace(/\s+/g, " ").trim();
+      if (!line) continue;
+      return line.length > 42 ? `${line.slice(0, 41)}…` : line;
+    }
+  }
+  return null;
+}
+
+interface CachedConversation {
+  readonly transcript: Transcript;
+  readonly fallback: boolean;
+  readonly reason: ConversationResponse["unavailable"];
+}
+
+const conversationCache = new Map<string, CachedConversation>();
+function rememberConversation(key: string, entry: CachedConversation): void {
+  conversationCache.delete(key);
+  conversationCache.set(key, entry);
+  if (conversationCache.size > 32) {
+    const oldest = conversationCache.keys().next().value;
+    if (oldest !== undefined) conversationCache.delete(oldest);
+  }
 }
 
 function ToolRunCard(props: { part: Extract<ConversationPart, { kind: "tool" }> }) {
@@ -181,9 +211,14 @@ export function ChatPane(props: ChatPaneProps) {
     offset = 0;
     following.set(true);
     chatIssue.set("");
-    conversation.set(null);
-    fallback.set(false);
-    reason.set(undefined);
+    const cached = conversationCache.get(key);
+    conversation.set(cached?.transcript ?? null);
+    fallback.set(cached?.fallback ?? false);
+    reason.set(cached?.reason);
+    if (cached && props.pane) {
+      const learned = firstUserTitle(cached.transcript);
+      if (learned) props.onTitle?.(props.pane.pane_id, learned);
+    }
     if (props.connection && props.pane) {
       const conn = props.connection, machine = props.machine, pane_id = props.pane.pane_id;
       const cache: PageCache<ConversationResponse> = {};
@@ -199,9 +234,14 @@ export function ChatPane(props: ChatPaneProps) {
         },
         (value) => {
           if (conversation()?.history !== value.history) following.set(true);
-          fallback.set(metadata?.source === "scrollback");
-          reason.set(metadata?.unavailable);
+          const nextFallback = metadata?.source === "scrollback";
+          const nextReason = metadata?.unavailable;
+          fallback.set(nextFallback);
+          reason.set(nextReason);
           conversation.set(value);
+          rememberConversation(key, { transcript: value, fallback: nextFallback, reason: nextReason });
+          const learned = firstUserTitle(value);
+          if (learned) props.onTitle?.(pane_id, learned);
         },
         (cause) => chatIssue.set(() => messageOf(cause)),
         () => chatIssue.set(""),
