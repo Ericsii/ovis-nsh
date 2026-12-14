@@ -34,11 +34,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Linux build prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+          # Use the x64 build tool for the pinned Windows sidecars; Rust/NSH are native.
+          bun-download-url: ${{ matrix.os == 'windows-11-arm' && 'https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip' || '' }}
 
       - name: Set up NSH
         uses: native-shell/setup-nsh@v1
